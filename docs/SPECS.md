@@ -20,9 +20,11 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `tables.py` | Lists (bootstrap-table JSON): fetch, paging, search reset, row converters. |
 | `reports.py` | Report options, outlets, KPI catalogue, report request and data, P&L tree, cache. |
 | `dashboard.py` | KPI dashboard tables of a report page: parse, number formats, merge values and changes. |
+| `checks.py` | Data status per month (what is entered) and data checks (documents that look wrong). |
+| `selftest.py` | Read-only check of every endpoint (`goprofit-mcp selftest`). |
 | `discover.py` | Development tool: maps pages, scripts, endpoints, `Azione` values and tables. |
 | `server.py` | MCP server (`MCPServer`, SDK v2). Tools and server instructions. |
-| `cli.py` | `serve`, `login`, `status`, `logout`, `keepalive`, `discover`. |
+| `cli.py` | `serve`, `login`, `status`, `logout`, `keepalive`, `selftest`, `discover`. |
 
 ## Settings
 
@@ -36,6 +38,7 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `GOPROFIT_TIMEOUT` | `30` | HTTP timeout in seconds. |
 | `GOPROFIT_CODE_RESEND_AFTER` | `600` | Seconds before a new email code can be requested. |
 | `GOPROFIT_KEEPALIVE_INTERVAL` | `600` | Seconds between keepalive calls in `serve`. `0` = off. |
+| `GOPROFIT_MAX_CONCURRENCY` | `2` | Requests sent to GoProfit at the same time. |
 
 Files read, low to high priority: `$XDG_CONFIG_HOME/goprofit-mcp/config.env`, `./.env`,
 then the environment.
@@ -86,6 +89,13 @@ new email for each tool call.
   `confirm: bool = False`. Without `confirm`, the tool returns a preview and changes
   nothing.
 
+## Requests
+
+- At most `GOPROFIT_MAX_CONCURRENCY` requests run at the same time (also when the model
+  calls tools in parallel).
+- Reads are retried 2 times (after 1 s and 3 s) on network errors and HTTP 502, 503,
+  504. Writes are never retried: GoProfit may have saved them before the error.
+
 ## Lists
 
 - Every call sends `search`, `filter`, `sort`, `order`, `offset`, `limit` (max 200).
@@ -93,6 +103,10 @@ new email for each tool call.
   (`search=`, `limit=1`), so the web app does not show the search of the AI.
 - Rows are converted to English keys, numbers, ISO dates and plain text. Empty values are
   left out of the tool result.
+- Cost rows also have `period_start` (`YYYY-MM`) and `period_months`, read from the period
+  text (`da Inizio Ottobre 2026 per 1.0 Mesi`, `... per 5 Anni`, `Dal dd/mm/yyyy al
+  dd/mm/yyyy`). `Impostata per Singoli Articoli` (each line has its own period) gives no
+  values.
 - `fetch_all` gets all pages (200 rows each) for summaries. Limit: 5000 rows.
 
 ## Reports
@@ -121,6 +135,38 @@ new email for each tool call.
   full year of the Sommario stays at about 12 KB.
 - Costs are positive here, as on the GoProfit page.
 
+## Data status and checks
+
+`goprofit_data_status(year)`, about 5 s:
+
+- Labour cost per month: payroll documents (`TipoCosto` contains `Lavoro`) with a document
+  date from 1 January to 31 March of the next year, spread evenly over their period.
+- Revenue per month: revenue entries of the year. Occupancy: number of occupancy values.
+- Flags (hints, not errors): current month in progress; revenue but no payroll; fewer
+  payroll documents than 60% of the usual (median) count; payroll but no revenue; revenue
+  but no occupancy data; fewer occupancy values than 60% of the usual count. A closed month
+  (no data at all) gets no flag.
+- Also: invoices to review (count, oldest), date of the latest cost document.
+
+`goprofit_check_data(date_from, date_to)`, default the last 90 days (about 15 s), at most
+one year (about 75 s):
+
+- `period_12_years`: period of exactly 12 years. Probably 12 months.
+- `period_differs_from_supplier`: periods of 24 months or more from a supplier whose other
+  documents (the last 100) use exactly 1 year. Grouped by supplier. Equipment from a
+  supplier of monthly invoices is not flagged.
+- `period_far_from_date`: period starts more than 12 months from the document date.
+- `negative_amount`: negative amount on a document that is not a credit note.
+- `possible_duplicate`: same supplier (or VAT id) and document number.
+- `invoice_waiting_review`: e-invoice older than 30 days, still in the review list.
+
+## Self test
+
+`goprofit-mcp selftest` needs a saved session and never logs in. It checks: session,
+report options, outlets, a one-month Sommario report (rows and the `totals` section), KPI
+catalogue, and one row of every list (the main fields must be read). Exit code 1 if a
+check fails.
+
 ## MCP tools
 
 | Tool | Read only | Job |
@@ -131,6 +177,8 @@ new email for each tool call.
 | `goprofit_report_options` | yes | Reports, departments, years, compare options, outlets of a report. |
 | `goprofit_report` | yes | USALI P&L tree with comparison. |
 | `goprofit_kpis` | yes | GoProfit dashboard: KPIs, totals, occupancy, labour %, top 10 lists. |
+| `goprofit_data_status` | yes | What is entered per month, and what looks missing. |
+| `goprofit_check_data` | yes | Cost documents that look wrong. |
 | `goprofit_list_costs` | yes | Cost documents with filters. |
 | `goprofit_summarize_costs` | yes | Cost totals by month, cost type, supplier. |
 | `goprofit_list_revenue` | yes | Monthly revenue by department and account. |

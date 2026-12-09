@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from goprofit_mcp.parse import (
+    add_months,
     amount,
     date_iso,
     find_id,
@@ -10,6 +11,7 @@ from goprofit_mcp.parse import (
     integer,
     js_array,
     month_number,
+    parse_period,
     text,
 )
 
@@ -69,6 +71,28 @@ def test_month_number():
     assert month_number("Gennaio") == 1
     assert month_number("dicembre") == 12
     assert month_number("January") is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("da Inizio Ottobre 2026 per 1.0 Mesi", ("2026-10", 1)),
+        ("da Inizio Marzo 2026<br>per 3.0 Mesi", ("2026-03", 3)),
+        ("da Inizio Novembre 2026 per 12 Anni", ("2026-11", 144)),
+        ("da Inizio Gennaio 2026 per 1 Anni", ("2026-01", 12)),
+        ("Dal 01/03/2026 al 31/05/2026", ("2026-03", 3)),
+        ("Impostata per Singoli Articoli", (None, None)),
+        (None, (None, None)),
+    ],
+)
+def test_parse_period(value, expected):
+    assert parse_period(value) == expected
+
+
+def test_add_months():
+    assert add_months("2026-11", 3) == "2027-02"
+    assert add_months("2026-01", 0) == "2026-01"
+    assert add_months("2026-12", 1) == "2027-01"
 
 
 def test_find_id():

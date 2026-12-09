@@ -1,4 +1,4 @@
-"""Command line: goprofit-mcp serve | login | status | logout | keepalive | discover."""
+"""Command line: goprofit-mcp serve | login | status | logout | keepalive | selftest | discover."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 from .client import GoProfitClient, GoProfitError, LoginStatus
@@ -72,6 +73,19 @@ async def _logout() -> int:
     return 0
 
 
+async def _selftest() -> int:
+    from .selftest import run_selftest
+
+    async with _client() as client:
+        results = await run_selftest(client, date.today())
+    for check in results:
+        mark = "OK  " if check.ok else "FAIL"
+        print(f"{mark} {check.name:32} {check.seconds:5.1f}s  {check.detail}")
+    failed = sum(not check.ok for check in results)
+    print(f"{len(results) - failed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
 async def _discover(out: Path | None, depth: int, max_pages: int, delay: float) -> int:
     from .discover import discover
 
@@ -102,6 +116,8 @@ def main(argv: list[str] | None = None) -> None:
         "keepalive", help="keep the saved session alive (runs until stopped)"
     )
     keep.add_argument("--interval", type=int, default=600, help="seconds between calls")
+
+    commands.add_parser("selftest", help="check that the GoProfit pages still work (read only)")
 
     disc = commands.add_parser("discover", help="map the web app (development tool)")
     disc.add_argument("--out", type=Path, help="output folder (default: capture/<time>)")
@@ -134,6 +150,8 @@ def main(argv: list[str] | None = None) -> None:
             code = asyncio.run(_logout())
         elif args.command == "keepalive":
             code = asyncio.run(_keepalive(args.interval))
+        elif args.command == "selftest":
+            code = asyncio.run(_selftest())
         else:
             code = asyncio.run(_discover(args.out, args.depth, args.max_pages, args.delay))
     except GoProfitError as error:

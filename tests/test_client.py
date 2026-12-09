@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 
 import httpx2
@@ -225,6 +226,64 @@ async def test_code_from_other_process(make_client, fake: FakeGoProfit):
     await server.start_login()
     assert await cli.verify_code("123456") is LoginStatus.LOGGED_IN
     assert (await server.get(HOME_PATH)).status_code == 200
+
+
+async def test_reads_are_retried(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    replies = [httpx2.Response(503), httpx2.Response(200, html="ok")]
+    fake.routes["/gest/x.php"] = lambda request: replies.pop(0)
+    client = make_client()
+    client.retry_delays = (0, 0)
+    assert (await client.get("/gest/x.php")).text == "ok"
+
+    calls = []
+
+    def broken(request):
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx2.ConnectError("down")
+        return httpx2.Response(200, html="back")
+
+    fake.routes["/gest/y.php"] = broken
+    assert (await client.get("/gest/y.php")).text == "back"
+
+
+async def test_writes_are_not_retried(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    calls = []
+    fake.routes["/gest/x.php"] = lambda request: calls.append(1) or httpx2.Response(503)
+    client = make_client(allow_write=True)
+    client.retry_delays = (0, 0)
+    with pytest.raises(httpx2.HTTPStatusError):
+        await client.post_form("/gest/x.php", {"Azione": "salva"}, write=True)
+    assert len(calls) == 1
+
+
+async def test_retries_stop(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    fake.routes["/gest/x.php"] = lambda request: httpx2.Response(502)
+    client = make_client()
+    client.retry_delays = (0, 0)
+    with pytest.raises(httpx2.HTTPStatusError):
+        await client.get("/gest/x.php")
+
+
+async def test_concurrency_limit(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    running = {"now": 0, "max": 0}
+
+    async def slow(request):
+        running["now"] += 1
+        running["max"] = max(running["max"], running["now"])
+        await asyncio.sleep(0.01)
+        running["now"] -= 1
+        return httpx2.Response(200, html="ok")
+
+    fake.routes["/gest/x.php"] = slow
+    client = make_client(max_concurrency=2)
+    await client.start_login()
+    await asyncio.gather(*(client.get("/gest/x.php") for _ in range(6)))
+    assert running["max"] == 2
 
 
 def test_parse_json_ignores_php_warnings():

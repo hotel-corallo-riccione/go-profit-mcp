@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Any, Literal, get_args
 
 import httpx2
@@ -18,7 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import tables
+from . import checks, tables
 from .client import GoProfitClient, GoProfitError, LoginStatus
 from .config import Settings
 from .dashboard import SECTION_KEYS, merge
@@ -40,6 +40,12 @@ INSTRUCTIONS = """\
 GoProfit (goprofit.cloud) is an Italian cost control platform for hotels and other
 hospitality businesses. It uses the USALI model: revenue and costs per department,
 GOP, EBITDA, net income, budgets, occupancy data and payment due dates.
+
+Data completeness: before you explain why a recent month is better or worse, call
+goprofit_data_status. GoProfit only shows what was entered: a month without payroll or
+occupancy data looks much better or worse than it is. Tell the user about such gaps.
+goprofit_check_data finds documents that look wrong (period, duplicates, old invoices
+to review).
 
 Which tool to use:
 - KPIs and values per guest, room or m², labour cost %, break-even, profit by
@@ -302,8 +308,11 @@ async def keep_alive_loop(client: GoProfitClient, interval: float) -> None:
 # ----------------------------------------------------------------------- server
 
 
-def create_server(client_factory: Callable[[], GoProfitClient] | None = None) -> MCPServer:
-    """Make the server. Tests give a client_factory with a fake GoProfit."""
+def create_server(
+    client_factory: Callable[[], GoProfitClient] | None = None,
+    today: Callable[[], date] = date.today,
+) -> MCPServer:
+    """Make the server. Tests give a client_factory with a fake GoProfit, and a date."""
 
     @asynccontextmanager
     async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
@@ -407,6 +416,40 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
             outlets=outlets,
         )
 
+    @mcp.tool(title="GoProfit data completeness", annotations=READ_ONLY)
+    async def goprofit_data_status(
+        ctx: Context[AppContext],
+        year: Annotated[Year | None, Field(description="Default: this year.")] = None,
+    ) -> dict[str, Any]:
+        """Show what is entered for each month: revenue, labour cost (payroll), occupancy
+        data. Flags months where data looks missing or incomplete. Also: invoices that
+        wait for review and the date of the latest cost document. Takes some seconds.
+        """
+        with tool_errors():
+            return await checks.data_status(app(ctx).client, year or today().year, today())
+
+    @mcp.tool(title="GoProfit data checks", annotations=READ_ONLY)
+    async def goprofit_check_data(
+        ctx: Context[AppContext],
+        date_from: Annotated[
+            date | None, Field(description="Document date from. Default: 90 days ago.")
+        ] = None,
+        date_to: Annotated[date | None, Field(description="Default: today.")] = None,
+    ) -> dict[str, Any]:
+        """Find cost documents that look wrong: a period very different from the
+        supplier's other documents (for example 12 years instead of 12 months), a period
+        far from the document date, possible duplicates, negative invoices, and
+        e-invoices that wait for review for more than 30 days.
+
+        These are hints for the user to check, not errors for sure.
+        """
+        end = date_to or today()
+        start = date_from or end - timedelta(days=90)
+        if start > end:
+            raise ToolError("date_from is after date_to.")
+        with tool_errors():
+            return await checks.check_data(app(ctx).client, start, end, today())
+
     @mcp.tool(title="GoProfit KPIs and dashboard", annotations=READ_ONLY)
     async def goprofit_kpis(
         ctx: Context[AppContext],
@@ -439,6 +482,9 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
                 "has 3 months or less. Without it, GoProfit's average and total stay."
             ),
         ] = None,
+        refresh: Annotated[
+            bool, Field(description="Load again, also if a recent copy is in the cache.")
+        ] = False,
     ) -> KpiResult:
         """Get GoProfit's own dashboard for a period: KPIs (for example CostPAC = cost
         per guest, FCPAC = food cost per guest, RevPAR, GOPPAR, occupancy), totals,
@@ -458,11 +504,11 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
             outlets=tuple(outlets or ()),
         )
         with tool_errors():
-            current = await reports.run(request)
+            current = await reports.run(request, refresh=refresh)
             changes = None
             if compare_with != "none":
                 compared = replace(request, compare_with=compare_with)
-                changes = (await reports.run(compared)).dashboard
+                changes = (await reports.run(compared, refresh=refresh)).dashboard
             descriptions = await reports.kpi_descriptions()
         return KpiResult(
             report=current.label,
@@ -520,6 +566,9 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
                 "example ['Ristorante Centrale']."
             ),
         ] = None,
+        refresh: Annotated[
+            bool, Field(description="Load again, also if a recent copy is in the cache.")
+        ] = False,
     ) -> ReportResult:
         """Get the USALI profit and loss tree: revenue, costs, GOP, EBITDA, net income.
 
@@ -543,7 +592,7 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
             outlets=tuple(outlets or ()),
         )
         with tool_errors():
-            data = await app(ctx).reports.run(request)
+            data = await app(ctx).reports.run(request, refresh=refresh)
             nodes = build_tree(data, depth=depth, branch=branch, by_month=by_month)
         if len(nodes) > MAX_REPORT_NODES:
             raise ToolError(f"The result has {len(nodes)} nodes. Use a smaller depth or a branch.")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 
 import httpx2
 import pytest
@@ -8,6 +9,7 @@ from mcp import Client
 
 from goprofit_mcp.server import create_server, keep_alive_loop, summarize_costs
 
+from .conftest import serve_lists
 from .fixtures import cost_row
 from .test_reports import FakeReports
 from .test_tables import serve_rows
@@ -18,6 +20,8 @@ DATA_TOOLS = {
     "goprofit_report_options",
     "goprofit_report",
     "goprofit_kpis",
+    "goprofit_data_status",
+    "goprofit_check_data",
     "goprofit_list_costs",
     "goprofit_summarize_costs",
     "goprofit_list_revenue",
@@ -30,7 +34,7 @@ DATA_TOOLS = {
 
 @pytest.fixture
 async def mcp_client(make_client):
-    server = create_server(lambda: make_client())
+    server = create_server(lambda: make_client(), today=lambda: date(2026, 3, 20))
     async with Client(server, raise_exceptions=True) as client:
         yield client
 
@@ -177,6 +181,40 @@ async def test_list_tools_answer(mcp_client, fake):
         result = await mcp_client.call_tool(name, args)
         assert not result.is_error, (name, result.content[0].text)
         assert result.structured_content["total"] == 0
+
+
+async def test_data_status_tool(mcp_client, fake):
+    fake.two_factor = False
+    payroll = cost_row(1)
+    payroll["Periodo"] = "da Inizio Febbraio 2026 per 1.0 Mesi"
+    seen = serve_lists(fake, {"elenco_movimenti_passivi": [payroll]})
+    result = await mcp_client.call_tool("goprofit_data_status", {})
+    assert not result.is_error, result.content[0].text
+    data = result.structured_content
+    assert data["year"] == 2026
+    months = {m["month"]: m for m in data["months"]}
+    assert list(months) == ["2026-01", "2026-02", "2026-03"]
+    assert months["2026-02"]["payroll_documents"] == 1
+    assert "labour cost but no revenue" in months["2026-02"]["issues"][0]
+    labour_request = seen[0].url.params
+    assert labour_request["filter"] == '{"TipoCosto": "Lavoro"}'
+    assert labour_request["DataDocumentoA"] == "2027-03-31"
+
+
+async def test_check_data_tool(mcp_client, fake):
+    fake.two_factor = False
+    seen = serve_lists(fake, {"elenco_movimenti_passivi": [cost_row(1), cost_row(1)]})
+    result = await mcp_client.call_tool("goprofit_check_data", {})
+    assert not result.is_error, result.content[0].text
+    data = result.structured_content
+    assert (data["date_from"], data["date_to"]) == ("2025-12-20", "2026-03-20")
+    assert data["documents_checked"] == 1  # The same id twice is one document.
+    assert seen[0].url.params["DataDocumentoDa"] == "2025-12-20"
+
+    bad = await mcp_client.call_tool(
+        "goprofit_check_data", {"date_from": "2026-03-01", "date_to": "2026-01-01"}
+    )
+    assert bad.is_error
 
 
 def test_summarize_costs_groups():

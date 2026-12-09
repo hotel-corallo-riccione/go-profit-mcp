@@ -102,6 +102,8 @@ def test_cost_converter():
         "total_amount": 1525.66,
         "allocation": "Ripartito per Singoli Articoli",
         "period": "da Inizio Marzo 2026 per 2.0 Mesi",
+        "period_start": "2026-03",
+        "period_months": 2,
         "notes": None,
         "entered_by": "Mario Rossi",
         "invoice_file_id": 555,

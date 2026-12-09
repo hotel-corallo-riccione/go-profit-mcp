@@ -17,6 +17,8 @@ Some examples:
 - "Show the Food & Beverage costs by month."
 - "Why did the cost per meal of the restaurant go up in October?"
 - "What was the RevPAR in August, compared with last year?"
+- "Is the data for November complete?"
+- "Check the costs of the last three months for mistakes."
 - "How much did we spend with our coffee supplier this year?"
 - "Which payments are due next week?"
 - "How many room nights did we sell in August?"
@@ -28,7 +30,8 @@ meal, food cost per meal, RevPAR, labour cost), cost documents, revenue, occupan
 suppliers, payment due dates and invoices to check.
 
 The assistant uses the indicators that GoProfit calculates. It does not calculate them
-itself.
+itself. Before it explains a month, it checks that the data of that month is complete
+(for example that the payroll is entered).
 
 ## What you need
 
@@ -148,6 +151,7 @@ need it.
 | `uv run goprofit-mcp status` | Show if you are logged in and the time left. |
 | `uv run goprofit-mcp logout` | Delete the saved login. |
 | `uv run goprofit-mcp keepalive` | Keep the login active. Runs until you stop it. |
+| `uv run goprofit-mcp selftest` | Check that the tool still works with GoProfit. Use it after a GoProfit update. |
 | `uv run goprofit-mcp serve` | Start the tool for the AI assistant. |
 
 ## Your data

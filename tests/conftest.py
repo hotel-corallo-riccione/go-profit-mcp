@@ -150,6 +150,27 @@ class FakeGoProfit:
         return httpx2.Response(200, text=json.dumps(reply))
 
 
+LIST_PATHS = ("/gest/movimenti.php", "/gest/dati_occupazione.php", "/gest/fornitori.php")
+
+
+def serve_lists(fake: FakeGoProfit, rows_by_action: dict[str, list[dict]]) -> list[httpx2.Request]:
+    """Serve list rows by `Azione` (with paging). Unknown actions get no rows."""
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        rows = rows_by_action.get(request.url.params.get("Azione", ""), [])
+        offset = int(request.url.params.get("offset", 0))
+        limit = int(request.url.params.get("limit", 10))
+        return httpx2.Response(
+            200, json={"total": len(rows), "rows": rows[offset : offset + limit]}
+        )
+
+    for path in LIST_PATHS:
+        fake.routes[path] = handler
+    return seen
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"

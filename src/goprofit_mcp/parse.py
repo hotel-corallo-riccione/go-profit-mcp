@@ -86,6 +86,44 @@ def month_number(name: Any) -> int | None:
     return MONTHS_IT.index(cleaned) + 1 if cleaned in MONTHS_IT else None
 
 
+_PERIOD = re.compile(
+    r"da (?:inizio|metà|meta|fine) (\w+) (\d{4}) per ([\d.,]+) (mesi|mese|anni|anno)", re.IGNORECASE
+)
+_RANGE = re.compile(
+    r"dal (\d{1,2})/(\d{1,2})/(\d{4}) al (\d{1,2})/(\d{1,2})/(\d{4})", re.IGNORECASE
+)
+
+
+def parse_period(value: Any) -> tuple[str | None, int | None]:
+    """Cost allocation period -> (first month 'YYYY-MM', number of months).
+
+    'da Inizio Ottobre 2026 per 1.0 Mesi' -> ('2026-10', 1)
+    'da Inizio Novembre 2026 per 12 Anni' -> ('2026-11', 144)
+    'Dal 01/03/2026 al 31/05/2026' -> ('2026-03', 3)
+    'Impostata per Singoli Articoli' (each line has its own period) -> (None, None)
+    """
+    cleaned = text(value) or ""
+    match = _PERIOD.search(cleaned)
+    if match:
+        month = month_number(match.group(1))
+        count = amount(match.group(3))
+        if month and count:
+            months = round(count * (12 if match.group(4).lower().startswith("ann") else 1))
+            return f"{match.group(2)}-{month:02d}", max(months, 1)
+    match = _RANGE.search(cleaned)
+    if match:
+        _, m1, y1, _, m2, y2 = (int(g) for g in match.groups())
+        return f"{y1}-{m1:02d}", max((y2 - y1) * 12 + m2 - m1 + 1, 1)
+    return None, None
+
+
+def add_months(month: str, count: int) -> str:
+    """'2026-11' + 3 -> '2027-02'."""
+    year, number = (int(part) for part in month.split("-"))
+    index = year * 12 + number - 1 + count
+    return f"{index // 12}-{index % 12 + 1:02d}"
+
+
 def find_id(fragment: Any, name: str) -> int | None:
     """Find 'name=123' (URL) or 'data-name="123"' in an HTML fragment."""
     if not fragment:

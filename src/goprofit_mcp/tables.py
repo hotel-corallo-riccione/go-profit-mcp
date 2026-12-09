@@ -16,7 +16,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .client import GoProfitClient, GoProfitError, parse_json
-from .parse import amount, date_iso, find_id, first_line, integer, month_number, text
+from .parse import (
+    amount,
+    date_iso,
+    find_id,
+    first_line,
+    integer,
+    month_number,
+    parse_period,
+    text,
+)
 
 MAX_LIMIT = 200
 
@@ -138,6 +147,7 @@ def _document_type(value: Any) -> str | None:
 
 def _cost(row: Row) -> Row:
     actions = row.get("Azioni")
+    period_start, period_months = parse_period(row.get("Periodo"))
     return {
         "id": find_id(actions, "id_movimenti"),
         "date": date_iso(row.get("DataMovimento")),
@@ -150,6 +160,8 @@ def _cost(row: Row) -> Row:
         "total_amount": amount(row.get("Totale")),
         "allocation": text(row.get("Ripartizioni")),
         "period": text(row.get("Periodo")),
+        "period_start": period_start,
+        "period_months": period_months,
         "notes": _notes(row.get("NoteMovimento")),
         "entered_by": text(row.get("ImpostatoDa")),
         "invoice_file_id": find_id(actions, "id_cassetto_scansionati"),

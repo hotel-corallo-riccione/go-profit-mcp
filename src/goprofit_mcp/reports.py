@@ -415,14 +415,15 @@ class Reports:
         self._kpis = (time.monotonic(), descriptions)
         return descriptions
 
-    async def run(self, request: ReportRequest) -> ReportData:
+    async def run(self, request: ReportRequest, *, refresh: bool = False) -> ReportData:
+        """Get a report. `refresh` skips the cache (for example after new entries)."""
         options = await self.options()
         outlets = await self.outlets(request.report) if request.outlets else None
         fields = request.fields(options, outlets)
         key = tuple(sorted(fields.items()))
         now = time.monotonic()
         cached = self._cache.get(key)
-        if cached and self._fresh(cached[0]):
+        if cached and self._fresh(cached[0]) and not refresh:
             return cached[1]
 
         reply = parse_json(await self.client.post_form(REPORT_PAGE, fields))

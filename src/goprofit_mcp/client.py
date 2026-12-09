@@ -47,6 +47,9 @@ DEFAULT_TWO_FACTOR_FIELDS = {
     "page_redir": "%2Flogin",
     "CodiceDevice": "",
 }
+# Retry reads on these: the GoProfit server or its proxy is busy or restarting.
+RETRY_STATUS = {502, 503, 504}
+
 DEFAULT_TWO_FACTOR_IDS = {
     "page_redir_2factor": "page_redir",
     "CodiceDevice_2factor": "CodiceDevice",
@@ -111,6 +114,9 @@ def parse_json(response: httpx2.Response) -> dict[str, Any]:
 
 
 class GoProfitClient:
+    # Seconds to wait before each retry of a read request.
+    retry_delays: tuple[float, ...] = (1.0, 3.0)
+
     def __init__(
         self,
         settings: Settings,
@@ -121,6 +127,8 @@ class GoProfitClient:
         self._store = store or StateStore(settings.state_dir / "session.json")
         self._state = self._store.load()
         self._lock = asyncio.Lock()
+        # GoProfit is a small PHP server. Do not send many requests at the same time.
+        self._limit = asyncio.Semaphore(max(settings.max_concurrency, 1))
         self._host = urlsplit(settings.base_url).hostname
         self._http = httpx2.AsyncClient(
             base_url=settings.base_url,
@@ -395,17 +403,39 @@ class GoProfitClient:
             url = str(httpx2.URL(url).copy_merge_params(params))
 
         await self.ensure_logged_in()
-        response = await self._http.request(method, url, **kwargs)
+        response = await self._send(method, url, write=write, **kwargs)
         if self._is_login_page(response):
             log.info("GoProfit session ended, logging in again")
             self._mark_logged_out()
             await self.ensure_logged_in()
-            response = await self._http.request(method, url, **kwargs)
+            response = await self._send(method, url, write=write, **kwargs)
             if self._is_login_page(response):
                 raise SessionExpired("GoProfit shows the login page after a new login.")
         response.raise_for_status()
         self._save_if_cookies_changed()
         return response
+
+    async def _send(self, method: str, url: str, *, write: bool, **kwargs: Any) -> httpx2.Response:
+        """Send with the concurrency limit. Retry reads on network errors and 502-504.
+
+        Writes are never retried: GoProfit may have saved them before the error.
+        """
+        attempt = 0
+        while True:
+            retries_left = not write and attempt < len(self.retry_delays)
+            try:
+                async with self._limit:
+                    response = await self._http.request(method, url, **kwargs)
+            except httpx2.TransportError as error:
+                if not retries_left:
+                    raise
+                log.warning("GoProfit request failed (%s), trying again", error)
+            else:
+                if response.status_code not in RETRY_STATUS or not retries_left:
+                    return response
+                log.warning("GoProfit answered %s, trying again", response.status_code)
+            await asyncio.sleep(self.retry_delays[attempt])
+            attempt += 1
 
     async def get(self, url: str, **kwargs: Any) -> httpx2.Response:
         return await self.request("GET", url, **kwargs)

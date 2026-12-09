@@ -19,7 +19,16 @@
     occupancy data, profit by department, labour cost, top 10 costs and suppliers. With
     the change against another year or a budget.
   - Reports and KPIs for one outlet of a department (for example one restaurant).
+  - `goprofit_data_status`: what is entered for each month (revenue, payroll, occupancy),
+    with hints when data looks missing.
+  - `goprofit_check_data`: cost documents that look wrong (for example a period of 12
+    years, possible duplicates, old invoices to review).
+  - Cost documents now show the start and length of their period.
+  - `refresh` option for reports and KPIs, to skip the cache.
 - Server instructions with a glossary of Italian terms (costo pasto, coperto, presenze).
+- Command `selftest`: checks that the GoProfit pages still work (read only).
+- At most 2 requests to GoProfit at the same time. Reads are tried again after a network
+  error.
 - Other MCP tools: `goprofit_status`, `goprofit_login`, `goprofit_login_verify`.
 - Commands: `serve`, `login`, `status`, `logout`, `keepalive`, `discover`.
 - README: set up for pi, Claude Code and Claude Desktop.

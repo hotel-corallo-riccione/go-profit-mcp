@@ -86,6 +86,26 @@ A department report mixes its outlets (Ristorante, Colazione, Bar), and KPIs per
 are then not useful. Both report tools take `outlets`. Names are resolved with
 GoProfit's own helper (`get_ReportSelectReparti`), so other accounts work.
 
+## D15. Data completeness before conclusions
+
+In a test, the model explained a better result of November, but the payroll of November
+was not entered yet. `goprofit_data_status` shows, for each month, what is entered and
+flags gaps. The server instructions tell the model to call it before it explains a recent
+month.
+
+## D16. Hints, tuned on real data
+
+The checks give hints, not errors. A rule "period longer than 2 years" gave many false
+hints: equipment is spread over 3 to 10 years. The real error that we saw was an
+insurance with "12 Anni" where the supplier's other documents had "1 Anni". So the rules
+are: exactly 12 years, and long periods only for suppliers that also have yearly
+documents, grouped by supplier.
+
+## D17. Protect the GoProfit server
+
+The model can call many tools in parallel. The client sends at most 2 requests at the
+same time and retries reads only for network errors and 502-504. Writes are never retried.
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action

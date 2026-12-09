@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     # GoProfit ends a session after 24 idle minutes. Reset the idle timer this often
     # while the server runs. 0 turns it off.
     keepalive_interval: int = 600
+    # Requests sent to GoProfit at the same time.
+    max_concurrency: int = 2
 
     @field_validator("base_url")
     @classmethod
