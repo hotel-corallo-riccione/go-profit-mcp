@@ -8,7 +8,27 @@ This tool is **unofficial**. GoProfit does not make it and does not support it. 
 same pages as the GoProfit website. If GoProfit changes the website, this tool can stop
 working until we update it.
 
-**Status:** early work. Login works. Data tools are not ready yet.
+## What you can ask
+
+Some examples:
+
+- "What is the GOP from January to November, compared with last year?"
+- "Which departments have higher costs than last year?"
+- "Show the Food & Beverage costs by month."
+- "Why did the cost per meal of the restaurant go up in October?"
+- "What was the RevPAR in August, compared with last year?"
+- "How much did we spend with our coffee supplier this year?"
+- "Which payments are due next week?"
+- "How many room nights did we sell in August?"
+- "Which invoices from the Cassetto Fiscale wait for a check?"
+
+The assistant can read: profit and loss reports (by department or by outlet, with
+comparison to other years or to a budget), the GoProfit indicators (for example cost per
+meal, food cost per meal, RevPAR, labour cost), cost documents, revenue, occupancy data,
+suppliers, payment due dates and invoices to check.
+
+The assistant uses the indicators that GoProfit calculates. It does not calculate them
+itself.
 
 ## What you need
 
@@ -36,7 +56,26 @@ working until we update it.
 
    GoProfit sends a code to your email. Type the code when the tool asks for it.
 
-## Connect to Claude
+## Connect to an AI assistant
+
+pi: add this to `~/.pi/agent/mcp.json`, then run `pi mcp list` to check it. In an open pi
+session, type `/reload`.
+
+```json
+{
+  "mcpServers": {
+    "goprofit": {
+      "command": "uv",
+      "args": ["run", "--directory", "~/projects/goprofit-mcp", "goprofit-mcp", "serve"],
+      "cwd": "~/projects/goprofit-mcp",
+      "timeout": 120,
+      "description": "GoProfit hotel cost control: reports, costs, revenue, occupancy."
+    }
+  }
+}
+```
+
+Some answers take more than 60 seconds (pi's default limit), so keep `"timeout": 120`.
 
 Claude Code:
 
@@ -60,8 +99,40 @@ it with `which uv`):
 
 ## The login code
 
-GoProfit sends a code by email when you log in. If the login ends, the assistant asks you
-for a new code. Copy the code from the email into the chat.
+GoProfit ends a login after 24 minutes without use. A new login needs a new code from
+your email.
+
+- While the assistant is open, the tool keeps the login active.
+- To keep the login active all the time, run `uv run goprofit-mcp keepalive` in the
+  background (see below).
+- If the login ends, the assistant asks you for a new code. Copy the code from the email
+  into the chat.
+
+### Keep the login active all the time (optional)
+
+Make the file `~/.config/systemd/user/goprofit-keepalive.service`:
+
+```ini
+[Unit]
+Description=Keep the GoProfit login active
+
+[Service]
+ExecStart=/usr/bin/uv run --directory /path/to/goprofit-mcp goprofit-mcp keepalive
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Then start it:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now goprofit-keepalive
+```
+
+This service does not log in by itself. If the login ends, run
+`uv run goprofit-mcp login` again.
 
 ## Read only
 
@@ -74,8 +145,9 @@ need it.
 | Command | What it does |
 | --- | --- |
 | `uv run goprofit-mcp login` | Log in and save the login. |
-| `uv run goprofit-mcp status` | Show if you are logged in. |
+| `uv run goprofit-mcp status` | Show if you are logged in and the time left. |
 | `uv run goprofit-mcp logout` | Delete the saved login. |
+| `uv run goprofit-mcp keepalive` | Keep the login active. Runs until you stop it. |
 | `uv run goprofit-mcp serve` | Start the tool for the AI assistant. |
 
 ## Your data

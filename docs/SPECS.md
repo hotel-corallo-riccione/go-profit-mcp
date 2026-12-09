@@ -14,11 +14,15 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | --- | --- |
 | `config.py` | Settings from env vars and `.env` files (`GOPROFIT_` prefix). |
 | `state.py` | Session file: cookies, home URL, pending 2FA fields. Mode 600, folder 700. |
-| `client.py` | Login, 2FA, session reuse, new login when the session ends, write guard. |
+| `client.py` | Login, 2FA, session reuse, new login when the session ends, keepalive, write guard. |
 | `html.py` | HTML helpers (form fields, plain text). |
-| `discover.py` | Development tool: maps pages, scripts, endpoints and `Azione` values. |
+| `parse.py` | Value converters: Italian amounts and dates, HTML cells, ids, JS data arrays. |
+| `tables.py` | Lists (bootstrap-table JSON): fetch, paging, search reset, row converters. |
+| `reports.py` | Report options, outlets, KPI catalogue, report request and data, P&L tree, cache. |
+| `dashboard.py` | KPI dashboard tables of a report page: parse, number formats, merge values and changes. |
+| `discover.py` | Development tool: maps pages, scripts, endpoints, `Azione` values and tables. |
 | `server.py` | MCP server (`MCPServer`, SDK v2). Tools and server instructions. |
-| `cli.py` | `serve`, `login`, `status`, `logout`, `discover`. |
+| `cli.py` | `serve`, `login`, `status`, `logout`, `keepalive`, `discover`. |
 
 ## Settings
 
@@ -31,6 +35,7 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `GOPROFIT_ALLOW_WRITE` | `false` | Allow requests marked `write=True`. |
 | `GOPROFIT_TIMEOUT` | `30` | HTTP timeout in seconds. |
 | `GOPROFIT_CODE_RESEND_AFTER` | `600` | Seconds before a new email code can be requested. |
+| `GOPROFIT_KEEPALIVE_INTERVAL` | `600` | Seconds between keepalive calls in `serve`. `0` = off. |
 
 Files read, low to high priority: `$XDG_CONFIG_HOME/goprofit-mcp/config.env`, `./.env`,
 then the environment.
@@ -56,7 +61,15 @@ new email for each tool call.
 
 ## Session handling
 
-- Cookies are saved after each successful request and loaded at start.
+- GoProfit ends a session after 1440 s (24 min) without requests.
+- Keepalive: `POST /panelbs4dev/api/Session.php` `Azione=upd_remaining_seconds`. `serve`
+  calls it every `GOPROFIT_KEEPALIVE_INTERVAL` seconds. `goprofit-mcp keepalive` does the
+  same as a separate process. Keepalive never starts a login (no surprise emails).
+- Live check: `Azione=get_remaining_seconds` (does not reset the timer).
+- The state file is shared. Before a request, a process loads the file again if it is newer
+  (`updated_at`). So a login with the CLI works in a running MCP server, and the code can be
+  given to another process than the one that asked for it.
+- Cookies are saved when they change.
 - A response is a "login page" if: the final host is not the app host, the path ends with
   `/login`, or the HTML contains `id="form_login"`.
 - On a login page: log in again one time, then send the request again. If a code is
@@ -73,13 +86,58 @@ new email for each tool call.
   `confirm: bool = False`. Without `confirm`, the tool returns a preview and changes
   nothing.
 
+## Lists
+
+- Every call sends `search`, `filter`, `sort`, `order`, `offset`, `limit` (max 200).
+- `search` is sticky on the server. After a call with a search, one more call clears it
+  (`search=`, `limit=1`), so the web app does not show the search of the AI.
+- Rows are converted to English keys, numbers, ISO dates and plain text. Empty values are
+  left out of the tool result.
+- `fetch_all` gets all pages (200 rows each) for summaries. Limit: 5000 rows.
+
+## Reports
+
+- Options (reports, departments, years, property fields) come from the form on
+  `/gest/report.php`, so other accounts with other ids work.
+- Flow: POST the fields (`Azione=checkformpivot`), GET `url_location`, read `getData()`.
+- The tree: sum of the leaves per path prefix. `depth` levels from the root or from the
+  first node that matches `branch`. Optional per month. Max 400 nodes per result.
+- Columns: years (newest first) and `delta`.
+- Outlets: department reports take `outlets` (names). They become `id_reparti_<id>`
+  fields. The ids come from `get_ReportSelectReparti` (cached).
+- Cache: 10 minutes, 12 reports, per server process. The outlet lists and the KPI
+  catalogue are cached too.
+
+## KPIs (dashboard)
+
+- `goprofit_kpis` loads the report page with `confrontacon=0` (values). With
+  `compare_with`, it also loads the page with the comparison (changes). Both are in the
+  report cache, so a `goprofit_report` call for the same period uses them too.
+- Each row: `values`, `pct_of_revenue`, `change`, `change_pct`, and `description` for
+  KPIs (from the KPI catalogue). Columns: `YYYY-MM`, `average`, `weighted_average`,
+  `total`, `period` (transposed tables).
+- Rows only on the comparison page are left out. `Giorni Apertura` gets no change.
+- `by_month` default: on for 3 months or less. Off keeps only the summary columns, so a
+  full year of the Sommario stays at about 12 KB.
+- Costs are positive here, as on the GoProfit page.
+
 ## MCP tools
 
 | Tool | Read only | Job |
 | --- | --- | --- |
-| `goprofit_status` | yes | Local login state. No network. |
+| `goprofit_status` | yes | Login state and live session time. Never logs in. |
 | `goprofit_login` | no | Login step 1. Can send an email code. |
 | `goprofit_login_verify` | no | Login step 2 with the email code. |
+| `goprofit_report_options` | yes | Reports, departments, years, compare options, outlets of a report. |
+| `goprofit_report` | yes | USALI P&L tree with comparison. |
+| `goprofit_kpis` | yes | GoProfit dashboard: KPIs, totals, occupancy, labour %, top 10 lists. |
+| `goprofit_list_costs` | yes | Cost documents with filters. |
+| `goprofit_summarize_costs` | yes | Cost totals by month, cost type, supplier. |
+| `goprofit_list_revenue` | yes | Monthly revenue by department and account. |
+| `goprofit_list_occupancy` | yes | Occupancy and consumption data by month. |
+| `goprofit_list_suppliers` | yes | Suppliers. |
+| `goprofit_list_payments` | yes | Payment due dates. |
+| `goprofit_list_invoices_to_review` | yes | Cassetto Fiscale invoices to check. |
 
 Errors: `GoProfitError` and HTTP errors become `ToolError`, so the model reads the message.
 

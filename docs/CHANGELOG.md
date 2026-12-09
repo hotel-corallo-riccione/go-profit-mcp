@@ -5,6 +5,21 @@
 - Project setup: Python package, `uv`, MCP SDK v2.
 - Login to GoProfit with the email code (2FA). The session is saved and used again.
 - New login when the GoProfit session ends.
+- Keepalive: the session stays active while the server runs. New command `keepalive`.
+- The MCP server, the CLI and `keepalive` share one session.
 - Write guard: changes to GoProfit data are blocked unless `GOPROFIT_ALLOW_WRITE=true`.
-- MCP tools: `goprofit_status`, `goprofit_login`, `goprofit_login_verify`.
-- Commands: `serve`, `login`, `status`, `logout`, `discover`.
+- Read tools:
+  - `goprofit_report` and `goprofit_report_options`: profit and loss (USALI) by
+    department, with comparison to other years or budgets.
+  - `goprofit_list_costs` and `goprofit_summarize_costs`: cost documents and totals.
+  - `goprofit_list_revenue`, `goprofit_list_occupancy`, `goprofit_list_suppliers`,
+    `goprofit_list_payments`, `goprofit_list_invoices_to_review`.
+  - `goprofit_kpis`: GoProfit's own dashboard for a period: KPIs (for example cost per
+    guest, food cost per guest, RevPAR), totals, results by month, break-even point,
+    occupancy data, profit by department, labour cost, top 10 costs and suppliers. With
+    the change against another year or a budget.
+  - Reports and KPIs for one outlet of a department (for example one restaurant).
+- Server instructions with a glossary of Italian terms (costo pasto, coperto, presenze).
+- Other MCP tools: `goprofit_status`, `goprofit_login`, `goprofit_login_verify`.
+- Commands: `serve`, `login`, `status`, `logout`, `keepalive`, `discover`.
+- README: set up for pi, Claude Code and Claude Desktop.

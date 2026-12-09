@@ -311,6 +311,8 @@ class GoProfitClient:
         self._sync_from_disk()
         pending = self._state.pending_2fa
         if pending is None:
+            if self.logged_in:
+                raise AuthError("No code is needed: GoProfit is already logged in.")
             raise AuthError("No login is waiting for a code. Start the login first.")
         code = code.strip().replace(" ", "")
         if not code:

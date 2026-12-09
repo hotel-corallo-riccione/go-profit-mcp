@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -65,6 +66,8 @@ class FakeGoProfit:
         self.valid: set[str] = set()
         self.waiting_code: set[str] = set()
         self.keepalive_calls = 0
+        # path -> handler, for pages that need logic (lists, reports).
+        self.routes: dict[str, Callable[[httpx2.Request], httpx2.Response]] = {}
         self._next_id = 0
         self.transport = httpx2.MockTransport(self.handle)
 
@@ -90,6 +93,8 @@ class FakeGoProfit:
         if path == SESSION_API:
             return self._session_api(sid, request)
 
+        if sid in self.valid and path in self.routes:
+            return self.routes[path](request)
         if sid in self.valid and path in self.pages:
             return httpx2.Response(200, html=self.pages[path])
         if sid in self.valid:

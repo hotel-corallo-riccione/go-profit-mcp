@@ -99,6 +99,14 @@ async def test_verify_without_login(make_client):
         await make_client().verify_code("123456")
 
 
+async def test_verify_when_already_logged_in(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    client = make_client()
+    await client.start_login()
+    with pytest.raises(AuthError, match="already logged in"):
+        await client.verify_code("123456")
+
+
 async def test_session_is_restored(make_client, fake: FakeGoProfit):
     fake.two_factor = False
     await make_client().start_login()

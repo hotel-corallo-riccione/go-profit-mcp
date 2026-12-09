@@ -115,6 +115,9 @@ def main(argv: list[str] | None = None) -> None:
         stream=sys.stderr,
         format="%(levelname)s %(name)s: %(message)s",
     )
+    if not args.verbose:
+        # One line per HTTP request is too much in normal use.
+        logging.getLogger("httpx2").setLevel(logging.WARNING)
 
     if args.command == "serve":
         from .server import mcp

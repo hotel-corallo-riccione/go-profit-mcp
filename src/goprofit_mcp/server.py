@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
-from typing import Annotated, Literal
+from dataclasses import dataclass, replace
+from datetime import date
+from typing import Annotated, Any, Literal, get_args
 
 import httpx2
 from mcp.server import MCPServer
@@ -16,15 +18,57 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from . import tables
 from .client import GoProfitClient, GoProfitError, LoginStatus
 from .config import Settings
+from .dashboard import SECTION_KEYS, merge
+from .parse import MONTHS_IT
+from .reports import (
+    COMPARE_CODES,
+    CompareWith,
+    CostBehaviour,
+    CostType,
+    Depreciation,
+    ReportRequest,
+    Reports,
+    build_tree,
+)
 
 log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """\
 GoProfit (goprofit.cloud) is an Italian cost control platform for hotels and other
 hospitality businesses. It uses the USALI model: revenue and costs per department,
-budgets, KPIs and payment due dates.
+GOP, EBITDA, net income, budgets, occupancy data and payment due dates.
+
+Which tool to use:
+- KPIs and values per guest, room or m², labour cost %, break-even, profit by
+  department, top costs and top suppliers: goprofit_kpis. Use GoProfit's values. Do not
+  compute KPIs yourself from other tools.
+- Profit and loss tree, comparisons with last year or budget: goprofit_report. Start
+  with a small depth, then use `branch` to go deeper.
+- Single cost documents (invoices, payslips): goprofit_list_costs.
+  Totals for a supplier or a period: goprofit_summarize_costs.
+- Monthly revenue entries: goprofit_list_revenue. Occupancy and consumption data
+  (guests per outlet, rooms sold and available, m², kWh): goprofit_list_occupancy.
+  Payment due dates: goprofit_list_payments.
+
+Outlets: a department report (for example 'Food & Beverage') mixes all its outlets
+(Ristorante, Colazione, Bar). For one outlet, give `outlets`, for example
+["Ristorante Centrale"]. goprofit_report_options(report=...) lists the outlets.
+
+Glossary (Italian terms that users write):
+- costo pasto, costo coperto, costo per cliente = CostPAC (all costs of the outlet
+  divided by its guests, "Clienti Presenze"). Food cost per guest = FCPAC, beverage
+  cost per guest = BCPAC, revenue per guest = RevPAC, profit per guest = GOPPAC.
+- PAR = per available room, POR = per occupied room, PASM = per m², Occ. = occupancy,
+  ALOS = average length of stay, FI = guests per room, LC = labour cost.
+- Sommario KPIs start with T (total), for example TRevPAR, TGOPPAR.
+- Camere = rooms, Costo del Lavoro = labour cost, Altri Costi = other costs,
+  Presenze = guests, Coperti = covers.
+
+Amounts are in euro. In goprofit_report, revenue and profit are positive and costs are
+negative. In goprofit_kpis, costs are positive (as GoProfit shows them).
 
 Login: GoProfit uses a code sent by email. If a tool says that a code is needed, ask
 the user for the code from the GoProfit email, then call goprofit_login_verify.
@@ -34,10 +78,23 @@ minutes and each call can send a new email.
 This server is unofficial. It reads the same pages as the web app.
 """
 
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+MAX_SUMMARY_ROWS = 5000
+MAX_REPORT_NODES = 400
+
+Limit = Annotated[int, Field(ge=1, le=tables.MAX_LIMIT, description="Rows per page (max 200).")]
+Offset = Annotated[int, Field(ge=0, description="Rows to skip. Use it to get the next page.")]
+Year = Annotated[int, Field(ge=2000, le=2100)]
+Month = Annotated[int, Field(ge=1, le=12, description="Month number, 1 = January.")]
+
 
 @dataclass
 class AppContext:
     client: GoProfitClient
+    reports: Reports
+
+
+# ----------------------------------------------------------------------- models
 
 
 class ConnectionStatus(BaseModel):
@@ -59,10 +116,89 @@ class LoginResult(BaseModel):
     message: str
 
 
+class ListResult(BaseModel):
+    total: int = Field(description="Number of rows that match the filters.")
+    offset: int
+    returned: int
+    has_more: bool = Field(description="True if there are more rows. Use offset to get them.")
+    rows: list[dict[str, Any]]
+
+
+class CostSummary(BaseModel):
+    documents: int
+    net_amount: float = Field(description="Sum of the net amounts (imponibile).")
+    total_amount: float = Field(description="Sum of the totals with VAT.")
+    by_month: dict[str, dict[str, int | float]] = Field(
+        description="Key: YYYY-MM of the document date."
+    )
+    by_cost_type: dict[str, dict[str, int | float]]
+    top_suppliers: list[dict[str, Any]]
+
+
+class ReportOptionsResult(BaseModel):
+    reports: list[str]
+    departments: list[str] = Field(description="Departments of the 'Sommario' report.")
+    years: list[int]
+    compare_with: list[str]
+    outlets: list[str] | None = Field(
+        default=None, description="Outlets of the requested department report."
+    )
+
+
+KpiSection = Literal[
+    "totals",
+    "revenue_use",
+    "monthly_results",
+    "break_even",
+    "kpis",
+    "occupancy",
+    "department_profits",
+    "fixed_variable_costs",
+    "labour_cost",
+    "top_costs",
+    "top_suppliers",
+]
+assert set(get_args(KpiSection)) == set(SECTION_KEYS.values())  # Keep both lists equal.
+
+
+class KpiResult(BaseModel):
+    report: str
+    outlets: list[str]
+    year: int
+    start_month: int
+    months: int
+    compare_with: str
+    sections: list[dict[str, Any]] = Field(
+        description="GoProfit dashboard sections. Each row has `values` by column "
+        "('YYYY-MM', 'average', 'weighted_average', 'total', 'period'), and can have "
+        "`pct_of_revenue`, `change` and `change_pct` (against compare_with)."
+    )
+
+
+class ReportResult(BaseModel):
+    report: str
+    year: int
+    start_month: int
+    months: int
+    compare_with: str
+    columns: list[str] = Field(
+        description="Value columns: years and 'delta' (first year minus comparison)."
+    )
+    nodes: list[dict[str, Any]] = Field(
+        description="Tree in display order. level 1 = top. Costs are negative."
+    )
+    top_suppliers: list[dict[str, Any]] = Field(
+        default_factory=list, description="Biggest suppliers in the period (GoProfit chart)."
+    )
+
+
 CODE_SENT = (
     "GoProfit sent a login code by email to the account owner. Ask the user for the "
     "code, then call goprofit_login_verify with it."
 )
+
+
+# ---------------------------------------------------------------------- helpers
 
 
 @contextmanager
@@ -76,6 +212,82 @@ def tool_errors() -> Iterator[None]:
         raise ToolError(f"Cannot reach GoProfit: {error}") from error
 
 
+def _compact(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if v is not None and v != ""}
+
+
+def _list_result(page: tables.Page) -> ListResult:
+    return ListResult(
+        total=page.total,
+        offset=page.offset,
+        returned=len(page.rows),
+        has_more=page.has_more,
+        rows=[_compact(row) for row in page.rows],
+    )
+
+
+def _month_name(month: int | None) -> str | None:
+    return MONTHS_IT[month - 1].capitalize() if month else None
+
+
+def _iso(value: date | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _params(**values: str | None) -> dict[str, str]:
+    return {k: v for k, v in values.items() if v}
+
+
+COST_TYPE_FILTER = {"all": None, "labour": "Lavoro", "other": "Altri Costi"}
+
+
+def _cost_query(
+    search: str | None,
+    supplier: str | None,
+    cost_type: str,
+    document_date_from: date | None,
+    document_date_to: date | None,
+    period_from: date | None,
+    period_to: date | None,
+) -> dict[str, Any]:
+    return {
+        "search": search or "",
+        "filters": _params(RagioneSociale=supplier, TipoCosto=COST_TYPE_FILTER[cost_type]),
+        "params": _params(
+            DataDocumentoDa=_iso(document_date_from),
+            DataDocumentoA=_iso(document_date_to),
+            DataRipartizioneDa=_iso(period_from),
+            DataRipartizioneA=_iso(period_to),
+        ),
+    }
+
+
+def summarize_costs(rows: list[dict[str, Any]]) -> CostSummary:
+    def add(bucket: dict[str, int | float], row: dict[str, Any]) -> None:
+        bucket["documents"] = bucket.get("documents", 0) + 1
+        bucket["net_amount"] = round(bucket.get("net_amount", 0.0) + (row["net_amount"] or 0), 2)
+        bucket["total_amount"] = round(
+            bucket.get("total_amount", 0.0) + (row["total_amount"] or 0), 2
+        )
+
+    months: dict[str, dict[str, int | float]] = defaultdict(dict)
+    types: dict[str, dict[str, int | float]] = defaultdict(dict)
+    suppliers: dict[str, dict[str, int | float]] = defaultdict(dict)
+    for row in rows:
+        add(months[(row["date"] or "unknown")[:7]], row)
+        add(types[row["cost_type"] or "unknown"], row)
+        add(suppliers[row["supplier"] or "unknown"], row)
+    top = sorted(suppliers.items(), key=lambda item: -abs(item[1]["net_amount"]))[:25]
+    return CostSummary(
+        documents=len(rows),
+        net_amount=round(sum(r["net_amount"] or 0 for r in rows), 2),
+        total_amount=round(sum(r["total_amount"] or 0 for r in rows), 2),
+        by_month=dict(sorted(months.items())),
+        by_cost_type=dict(types),
+        top_suppliers=[{"supplier": name, **values} for name, values in top],
+    )
+
+
 async def keep_alive_loop(client: GoProfitClient, interval: float) -> None:
     """Reset the GoProfit idle timer at each interval. Never starts a login."""
     while True:
@@ -87,6 +299,9 @@ async def keep_alive_loop(client: GoProfitClient, interval: float) -> None:
             log.warning("Keepalive failed: %s", error)
 
 
+# ----------------------------------------------------------------------- server
+
+
 def create_server(client_factory: Callable[[], GoProfitClient] | None = None) -> MCPServer:
     """Make the server. Tests give a client_factory with a fake GoProfit."""
 
@@ -96,7 +311,7 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
         interval = client.settings.keepalive_interval
         task = asyncio.create_task(keep_alive_loop(client, interval)) if interval > 0 else None
         try:
-            yield AppContext(client=client)
+            yield AppContext(client=client, reports=Reports(client))
         finally:
             if task:
                 task.cancel()
@@ -104,13 +319,12 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
 
     mcp = MCPServer("GoProfit", instructions=INSTRUCTIONS, lifespan=lifespan)
 
-    def client_of(ctx: Context[AppContext]) -> GoProfitClient:
-        return ctx.request_context.lifespan_context.client
+    def app(ctx: Context[AppContext]) -> AppContext:
+        return ctx.request_context.lifespan_context
 
-    @mcp.tool(
-        title="GoProfit connection status",
-        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
-    )
+    # --------------------------------------------------------------- login
+
+    @mcp.tool(title="GoProfit connection status", annotations=READ_ONLY)
     async def goprofit_status(
         ctx: Context[AppContext],
         check: Annotated[
@@ -118,7 +332,7 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
         ] = True,
     ) -> ConnectionStatus:
         """Show the login state of the GoProfit connection. Never starts a login."""
-        client = client_of(ctx)
+        client = app(ctx).client
         seconds_left = None
         if check:
             with tool_errors():
@@ -145,9 +359,8 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
         goprofit_login_verify. Other tools log in automatically, so use this tool only
         to log in before other work or to get a new code.
         """
-        client = client_of(ctx)
         with tool_errors():
-            status = await client.start_login(new_code=new_code)
+            status = await app(ctx).client.start_login(new_code=new_code)
         if status is LoginStatus.CODE_REQUIRED:
             return LoginResult(status="code_required", message=CODE_SENT)
         return LoginResult(status="logged_in", message="Logged in to GoProfit.")
@@ -166,10 +379,391 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
         ],
     ) -> LoginResult:
         """Finish the GoProfit login with the code that the user got by email."""
-        client = client_of(ctx)
         with tool_errors():
-            await client.verify_code(code)
+            await app(ctx).client.verify_code(code)
         return LoginResult(status="logged_in", message="Logged in to GoProfit.")
+
+    # ------------------------------------------------------------- reports
+
+    @mcp.tool(title="GoProfit report options", annotations=READ_ONLY)
+    async def goprofit_report_options(
+        ctx: Context[AppContext],
+        report: Annotated[
+            str | None,
+            Field(description="A department report. Then the result lists its outlets."),
+        ] = None,
+    ) -> ReportOptionsResult:
+        """List the reports, departments, years and outlets for goprofit_report and
+        goprofit_kpis."""
+        reports = app(ctx).reports
+        with tool_errors():
+            options = await reports.options()
+            outlets = list((await reports.outlets(report)).values()) if report else None
+        return ReportOptionsResult(
+            reports=list(options.reports.values()),
+            departments=list(options.departments.values()),
+            years=options.years,
+            compare_with=list(COMPARE_CODES),
+            outlets=outlets,
+        )
+
+    @mcp.tool(title="GoProfit KPIs and dashboard", annotations=READ_ONLY)
+    async def goprofit_kpis(
+        ctx: Context[AppContext],
+        year: Annotated[Year, Field(description="Year of the first month.")],
+        start_month: Month = 1,
+        months: Annotated[int, Field(ge=1, le=36, description="Number of months.")] = 12,
+        report: Annotated[
+            str,
+            Field(
+                description="'Sommario' (whole property) or a department report, for "
+                "example 'Camere' or 'Food & Beverage'."
+            ),
+        ] = "Sommario",
+        outlets: Annotated[
+            list[str] | None,
+            Field(
+                description="Only for department reports: limit to these outlets, for "
+                "example ['Ristorante Centrale']. Without it, all outlets are mixed."
+            ),
+        ] = None,
+        compare_with: CompareWith = "previous_year",
+        sections: Annotated[
+            list[KpiSection] | None,
+            Field(description="Only these sections. Default: all."),
+        ] = None,
+        by_month: Annotated[
+            bool | None,
+            Field(
+                description="Add a column for each month. Default: only when the period "
+                "has 3 months or less. Without it, GoProfit's average and total stay."
+            ),
+        ] = None,
+    ) -> KpiResult:
+        """Get GoProfit's own dashboard for a period: KPIs (for example CostPAC = cost
+        per guest, FCPAC = food cost per guest, RevPAR, GOPPAR, occupancy), totals,
+        results by month, break-even point, occupancy data, profit by department, fixed
+        and variable costs, labour cost %, top 10 costs and top 10 suppliers.
+
+        Values are as GoProfit shows them (costs are positive). With compare_with, each
+        row also has the change against the comparison. Takes 2 to 20 seconds.
+        """
+        reports = app(ctx).reports
+        request = ReportRequest(
+            report=report,
+            year=year,
+            start_month=start_month,
+            months=months,
+            compare_with="none",
+            outlets=tuple(outlets or ()),
+        )
+        with tool_errors():
+            current = await reports.run(request)
+            changes = None
+            if compare_with != "none":
+                compared = replace(request, compare_with=compare_with)
+                changes = (await reports.run(compared)).dashboard
+            descriptions = await reports.kpi_descriptions()
+        return KpiResult(
+            report=current.label,
+            outlets=list(outlets or []),
+            year=year,
+            start_month=start_month,
+            months=months,
+            compare_with=compare_with,
+            sections=merge(
+                current.dashboard,
+                changes,
+                descriptions,
+                set(sections) if sections else None,
+                by_month=months <= 3 if by_month is None else by_month,
+            ),
+        )
+
+    @mcp.tool(title="GoProfit profit and loss report", annotations=READ_ONLY)
+    async def goprofit_report(
+        ctx: Context[AppContext],
+        year: Annotated[Year, Field(description="Year of the first month.")],
+        start_month: Month = 1,
+        months: Annotated[int, Field(ge=1, le=36, description="Number of months.")] = 12,
+        report: Annotated[
+            str,
+            Field(
+                description="'Sommario' (whole property) or one department report, for "
+                "example 'Camere' or 'Food & Beverage'. See goprofit_report_options."
+            ),
+        ] = "Sommario",
+        compare_with: CompareWith = "previous_year",
+        depth: Annotated[
+            int, Field(ge=1, le=10, description="Tree levels to show from the start node.")
+        ] = 3,
+        branch: Annotated[
+            str | None,
+            Field(
+                description="Start the tree at the first node with this text in its name, "
+                "for example 'EBITDA', 'Costi Operativi' or 'Food & Beverage'."
+            ),
+        ] = None,
+        by_month: Annotated[bool, Field(description="Add the values of each month.")] = False,
+        depreciation: Depreciation = "include",
+        cost_behaviour: CostBehaviour = "all",
+        cost_type: CostType = "all",
+        average: Annotated[bool, Field(description="Monthly average instead of the sum.")] = False,
+        departments: Annotated[
+            list[str] | None,
+            Field(description="Only for 'Sommario': limit to these departments."),
+        ] = None,
+        outlets: Annotated[
+            list[str] | None,
+            Field(
+                description="Only for department reports: limit to these outlets, for "
+                "example ['Ristorante Centrale']."
+            ),
+        ] = None,
+    ) -> ReportResult:
+        """Get the USALI profit and loss tree: revenue, costs, GOP, EBITDA, net income.
+
+        Values are in euro. Revenue and profit are positive, costs are negative. Each node
+        has one value per column: the report year, the comparison year (or budget) and
+        'delta' (report year minus comparison). A report takes 3 to 15 seconds. Results
+        are cached for 10 minutes, so changing depth, branch or by_month is fast.
+        For KPIs (per guest, per room, labour %), use goprofit_kpis.
+        """
+        request = ReportRequest(
+            report=report,
+            year=year,
+            start_month=start_month,
+            months=months,
+            compare_with=compare_with,
+            depreciation=depreciation,
+            cost_behaviour=cost_behaviour,
+            cost_type=cost_type,
+            average=average,
+            departments=tuple(departments or ()),
+            outlets=tuple(outlets or ()),
+        )
+        with tool_errors():
+            data = await app(ctx).reports.run(request)
+            nodes = build_tree(data, depth=depth, branch=branch, by_month=by_month)
+        if len(nodes) > MAX_REPORT_NODES:
+            raise ToolError(f"The result has {len(nodes)} nodes. Use a smaller depth or a branch.")
+        return ReportResult(
+            report=data.label,
+            year=year,
+            start_month=start_month,
+            months=months,
+            compare_with=compare_with,
+            columns=data.columns,
+            nodes=nodes,
+            top_suppliers=data.top_suppliers if not branch else [],
+        )
+
+    # --------------------------------------------------------------- lists
+
+    @mcp.tool(title="GoProfit cost documents", annotations=READ_ONLY)
+    async def goprofit_list_costs(
+        ctx: Context[AppContext],
+        search: Annotated[
+            str | None,
+            Field(description="Text in supplier, VAT number, document number or notes."),
+        ] = None,
+        supplier: Annotated[str | None, Field(description="Part of the supplier name.")] = None,
+        cost_type: Literal["all", "labour", "other"] = "all",
+        document_date_from: date | None = None,
+        document_date_to: date | None = None,
+        period_from: Annotated[
+            date | None, Field(description="Cost allocation (competenza) date from.")
+        ] = None,
+        period_to: date | None = None,
+        sort: Literal["date", "amount", "supplier"] = "date",
+        descending: bool = True,
+        limit: Limit = 50,
+        offset: Offset = 0,
+    ) -> ListResult:
+        """List cost documents (movimenti passivi): invoices, payslips, other costs.
+
+        Amounts: net_amount = imponibile (without VAT), total_amount = with VAT.
+        """
+        query = _cost_query(
+            search,
+            supplier,
+            cost_type,
+            document_date_from,
+            document_date_to,
+            period_from,
+            period_to,
+        )
+        with tool_errors():
+            page = await tables.fetch(
+                app(ctx).client,
+                tables.COSTS,
+                sort=tables.COSTS.sort_columns[sort],
+                descending=descending,
+                offset=offset,
+                limit=limit,
+                **query,
+            )
+        return _list_result(page)
+
+    @mcp.tool(title="GoProfit cost totals", annotations=READ_ONLY)
+    async def goprofit_summarize_costs(
+        ctx: Context[AppContext],
+        search: Annotated[
+            str | None,
+            Field(description="Text in supplier, VAT number, document number or notes."),
+        ] = None,
+        supplier: Annotated[str | None, Field(description="Part of the supplier name.")] = None,
+        cost_type: Literal["all", "labour", "other"] = "all",
+        document_date_from: date | None = None,
+        document_date_to: date | None = None,
+        period_from: Annotated[
+            date | None, Field(description="Cost allocation (competenza) date from.")
+        ] = None,
+        period_to: date | None = None,
+    ) -> CostSummary:
+        """Sum the cost documents that match: totals by month, cost type and supplier.
+
+        Gets all matching documents (max 5000), so it can take some seconds. For profit
+        and loss by department, use goprofit_report.
+        """
+        query = _cost_query(
+            search,
+            supplier,
+            cost_type,
+            document_date_from,
+            document_date_to,
+            period_from,
+            period_to,
+        )
+        with tool_errors():
+            page = await tables.fetch_all(
+                app(ctx).client, tables.COSTS, max_rows=MAX_SUMMARY_ROWS, **query
+            )
+        return summarize_costs(page.rows)
+
+    @mcp.tool(title="GoProfit revenue entries", annotations=READ_ONLY)
+    async def goprofit_list_revenue(
+        ctx: Context[AppContext],
+        year: Year | None = None,
+        month: Month | None = None,
+        department: Annotated[
+            str | None, Field(description="Part of the department name, e.g. 'Camere'.")
+        ] = None,
+        account: Annotated[str | None, Field(description="Part of the revenue account.")] = None,
+        sort: Literal["year", "amount", "department"] = "year",
+        descending: bool = True,
+        limit: Limit = 100,
+        offset: Offset = 0,
+    ) -> ListResult:
+        """List monthly revenue entries (movimenti attivi) by department and account."""
+        filters = _params(
+            Anno=str(year) if year else None,
+            MeseText=_month_name(month),
+            RepartoIT=department,
+            ContoIT=account,
+        )
+        with tool_errors():
+            page = await tables.fetch(
+                app(ctx).client,
+                tables.REVENUE,
+                filters=filters,
+                sort=tables.REVENUE.sort_columns[sort],
+                descending=descending,
+                offset=offset,
+                limit=limit,
+            )
+        return _list_result(page)
+
+    @mcp.tool(title="GoProfit occupancy data", annotations=READ_ONLY)
+    async def goprofit_list_occupancy(
+        ctx: Context[AppContext],
+        year: Year | None = None,
+        month: Month | None = None,
+        metric: Annotated[
+            str | None,
+            Field(description="Part of the metric name, e.g. 'Camere Occupate', 'Presenze'."),
+        ] = None,
+        limit: Limit = 100,
+        offset: Offset = 0,
+    ) -> ListResult:
+        """List occupancy and consumption data by month (rooms sold, guests, and more)."""
+        filters = _params(
+            AnnoOccupazione=str(year) if year else None,
+            MeseText=_month_name(month),
+            DatoOccupazione=metric,
+        )
+        with tool_errors():
+            page = await tables.fetch(
+                app(ctx).client, tables.OCCUPANCY, filters=filters, offset=offset, limit=limit
+            )
+        return _list_result(page)
+
+    @mcp.tool(title="GoProfit suppliers", annotations=READ_ONLY)
+    async def goprofit_list_suppliers(
+        ctx: Context[AppContext],
+        search: Annotated[str | None, Field(description="Text in name or VAT number.")] = None,
+        cost_type: Literal["all", "labour", "other"] = "all",
+        limit: Limit = 50,
+        offset: Offset = 0,
+    ) -> ListResult:
+        """List suppliers with their default cost type, allocation and payment data."""
+        with tool_errors():
+            page = await tables.fetch(
+                app(ctx).client,
+                tables.SUPPLIERS,
+                search=search or "",
+                filters=_params(TipoCostoText=COST_TYPE_FILTER[cost_type]),
+                descending=False,
+                offset=offset,
+                limit=limit,
+            )
+        return _list_result(page)
+
+    @mcp.tool(title="GoProfit payment due dates", annotations=READ_ONLY)
+    async def goprofit_list_payments(
+        ctx: Context[AppContext],
+        due_from: date | None = None,
+        due_to: date | None = None,
+        supplier: Annotated[str | None, Field(description="Part of the supplier name.")] = None,
+        status: Literal["all", "paid", "unpaid"] = "all",
+        sort: Literal["due_date", "amount"] = "due_date",
+        descending: bool = False,
+        limit: Limit = 100,
+        offset: Offset = 0,
+    ) -> ListResult:
+        """List payment due dates (scadenziario) of cost documents.
+
+        'paid' is the checkbox in GoProfit. Many users do not use it, so 'unpaid' can
+        include payments that were made.
+        """
+        params = _params(
+            DataDa=_iso(due_from),
+            DataA=_iso(due_to),
+            Pagata={"all": None, "paid": "1", "unpaid": "0"}[status],
+        )
+        with tool_errors():
+            page = await tables.fetch(
+                app(ctx).client,
+                tables.PAYMENTS,
+                filters=_params(RagioneSociale=supplier),
+                sort=tables.PAYMENTS.sort_columns[sort],
+                descending=descending,
+                offset=offset,
+                limit=limit,
+                params=params,
+            )
+        return _list_result(page)
+
+    @mcp.tool(title="GoProfit invoices to review", annotations=READ_ONLY)
+    async def goprofit_list_invoices_to_review(
+        ctx: Context[AppContext], limit: Limit = 50, offset: Offset = 0
+    ) -> ListResult:
+        """List e-invoices from the Cassetto Fiscale that wait for a check before import."""
+        with tool_errors():
+            page = await tables.fetch(
+                app(ctx).client, tables.INVOICES_TO_REVIEW, offset=offset, limit=limit
+            )
+        return _list_result(page)
 
     return mcp
 

@@ -34,7 +34,6 @@ Options for later:
 - MCP elicitation (`Resolve` in SDK v2) to ask for the code in the host UI, if the host
   supports it.
 - Read the code from the mailbox over IMAP (optional settings).
-- Keep the session alive with a timer, if GoProfit ends sessions after a short idle time.
 
 ## D6. Read only first, writes behind a guard
 
@@ -44,3 +43,51 @@ unless `GOPROFIT_ALLOW_WRITE=true`. Write tools will also need `confirm=True`. S
 ## D7. Session file outside the project
 
 `$XDG_STATE_HOME/goprofit-mcp/session.json`, mode 600. The password is never written to it.
+
+## D8. Keepalive instead of frequent codes
+
+GoProfit ends a session after 24 idle minutes, and each new login needs an email code.
+The web app has a keepalive call (`upd_remaining_seconds`). We use it every 10 minutes
+while `serve` runs, and in the optional `keepalive` command. Keepalive never starts a
+login, so it never sends an email.
+
+## D9. Read the JSON endpoints, not the HTML
+
+Lists use the bootstrap-table data URLs (JSON). Reports use the `getData()` array in the
+report page and we sum the tree ourselves. HTML parsing is only for the report form and
+for cell values. This is faster and breaks less when the layout changes.
+
+## D10. Clear the sticky search
+
+GoProfit keeps the last `search` of each list on the server. We do not know yet if it is
+per session or per user. To be safe, we always send all list parameters and clear the
+search after use. Cost: one small request.
+
+## D11. Read report options from the form
+
+Report ids (for example 42 = Sommario), department ids and the property field
+(`id_strutture_<id>`) come from the report form, not from constants. Other accounts and
+chains with more properties can have other ids.
+
+## D13. KPIs come from GoProfit, not from the model
+
+In a test, the model computed "cost per meal" itself. It mixed the restaurant and the
+breakfast and used only food costs. Its value was about a fifth of GoProfit's CostPAC.
+The report page has GoProfit's own KPIs and dashboard. `goprofit_kpis` returns them, the
+server instructions tell the model not to compute KPIs, and a glossary maps the words of
+the users (costo pasto, coperto) to GoProfit acronyms.
+
+With a comparison, the dashboard shows only changes. So the tool loads two pages (no
+comparison, and comparison). The JSON endpoint `reportpivot_json_indici` did not work.
+
+## D14. Outlets
+
+A department report mixes its outlets (Ristorante, Colazione, Bar), and KPIs per guest
+are then not useful. Both report tools take `outlets`. Names are resolved with
+GoProfit's own helper (`get_ReportSelectReparti`), so other accounts work.
+
+## D12. Discovery opens read actions only
+
+Some deletes are GET links. `discover` opens a link with an `Azione` only if the action
+name starts with a read prefix (`elenco`, `form`, `ricerca`, ...). It never opens links
+with words like `elimina`, `export`, `logout`, `aggiungi`.
