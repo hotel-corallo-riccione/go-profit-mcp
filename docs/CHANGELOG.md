@@ -23,6 +23,11 @@
     with hints when data looks missing.
   - `goprofit_check_data`: cost documents that look wrong (for example a period of 12
     years, possible duplicates, old invoices to review).
+  - `goprofit_cost_lines`: where costs are booked (month, department, account), with
+    totals. Shows which documents make up a cost of the report.
+  - Revenue totals by month, department and account (`summarize`).
+  - A list result that is only one page says so, so that the assistant does not add up
+    a part of the rows.
   - Cost documents now show the start and length of their period.
   - `refresh` option for reports and KPIs, to skip the cache.
 - Server instructions with a glossary of Italian terms (costo pasto, coperto, presenze).

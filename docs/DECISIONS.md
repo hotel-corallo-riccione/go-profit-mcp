@@ -106,6 +106,19 @@ documents, grouped by supplier.
 The model can call many tools in parallel. The client sends at most 2 requests at the
 same time and retries reads only for network errors and 502-504. Writes are never retried.
 
+## D18. Cost lines from the GoProfit search
+
+The report drill-down links show that the cost search can group documents by accrual
+month, department and account. It answers "which documents make up this cost" and "where
+is this booked". The links are only on some report rows, so the tool builds the search
+itself. The totals match the report.
+
+## D19. Partial pages are marked
+
+In a test, the model added up one page of the revenue list and found
+false problems ("August revenue is too low"). Now a partial page has a `note`, and the
+revenue list has `summarize=True`, like the cost tools.
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action

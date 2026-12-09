@@ -18,6 +18,8 @@ Some examples:
 - "Why did the cost per meal of the restaurant go up in October?"
 - "What was the RevPAR in August, compared with last year?"
 - "Is the data for November complete?"
+- "Which invoices make up the fish cost of the restaurant in October?"
+- "Where did I book the van insurance last year?"
 - "Check the costs of the last three months for mistakes."
 - "How much did we spend with our coffee supplier this year?"
 - "Which payments are due next week?"

@@ -372,6 +372,7 @@ class Reports:
         self._options: tuple[float, ReportOptions] | None = None
         self._outlets: dict[str, tuple[float, dict[str, str]]] = {}
         self._kpis: tuple[float, dict[str, str]] | None = None
+        self._departments: tuple[float, dict[str, str]] | None = None
         self._cache: dict[tuple, tuple[float, ReportData]] = {}
 
     def _fresh(self, stamp: float) -> bool:
@@ -405,6 +406,16 @@ class Reports:
         outlets = parse_outlets(reply) if reply.get("success") else {}
         self._outlets[report_id] = (time.monotonic(), outlets)
         return outlets
+
+    async def departments(self) -> dict[str, str]:
+        """All departments (id -> name), from the cost search form."""
+        from .allocations import load_departments
+
+        if self._departments and self._fresh(self._departments[0]):
+            return self._departments[1]
+        departments = await load_departments(self.client)
+        self._departments = (time.monotonic(), departments)
+        return departments
 
     async def kpi_descriptions(self) -> dict[str, str]:
         """KPI acronym -> description, from the Indici page."""

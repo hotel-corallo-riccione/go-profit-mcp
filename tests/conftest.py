@@ -150,14 +150,26 @@ class FakeGoProfit:
         return httpx2.Response(200, text=json.dumps(reply))
 
 
-LIST_PATHS = ("/gest/movimenti.php", "/gest/dati_occupazione.php", "/gest/fornitori.php")
+LIST_PATHS = (
+    "/gest/movimenti.php",
+    "/gest/dati_occupazione.php",
+    "/gest/fornitori.php",
+    "/gest/ricerca.php",
+)
 
 
 def serve_lists(fake: FakeGoProfit, rows_by_action: dict[str, list[dict]]) -> list[httpx2.Request]:
-    """Serve list rows by `Azione` (with paging). Unknown actions get no rows."""
+    """Serve list rows by `Azione` (with paging). Unknown actions get no rows.
+
+    The cost search form (`form_ricerca_movimenti_passivi`) gets the sample form page.
+    """
+    from .fixtures import SEARCH_FORM
+
     seen: list[httpx2.Request] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.params.get("Azione") == "form_ricerca_movimenti_passivi":
+            return httpx2.Response(200, html=SEARCH_FORM)
         seen.append(request)
         rows = rows_by_action.get(request.url.params.get("Azione", ""), [])
         offset = int(request.url.params.get("offset", 0))

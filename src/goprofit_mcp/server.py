@@ -18,7 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import checks, tables
+from . import allocations, checks, tables
 from .client import GoProfitClient, GoProfitError, LoginStatus
 from .config import Settings
 from .dashboard import SECTION_KEYS, merge
@@ -53,6 +53,8 @@ Which tool to use:
   compute KPIs yourself from other tools.
 - Profit and loss tree, comparisons with last year or budget: goprofit_report. Start
   with a small depth, then use `branch` to go deeper.
+- Which documents make up a cost of the report, where a cost is booked (department and
+  account), how one document is split over months: goprofit_cost_lines.
 - Single cost documents (invoices, payslips): goprofit_list_costs.
   Totals for a supplier or a period: goprofit_summarize_costs.
 - Monthly revenue entries: goprofit_list_revenue. Occupancy and consumption data
@@ -127,7 +129,18 @@ class ListResult(BaseModel):
     offset: int
     returned: int
     has_more: bool = Field(description="True if there are more rows. Use offset to get them.")
+    note: str | None = Field(
+        default=None, description="Warning when this is only one page of the rows."
+    )
     rows: list[dict[str, Any]]
+
+
+class RevenueSummary(BaseModel):
+    entries: int
+    net_amount: float
+    by_month: dict[str, float] = Field(description="Key: YYYY-MM.")
+    by_department: dict[str, float]
+    by_account: dict[str, float]
 
 
 class CostSummary(BaseModel):
@@ -223,12 +236,36 @@ def _compact(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _list_result(page: tables.Page) -> ListResult:
+    note = None
+    if page.has_more or page.offset:
+        note = (
+            f"Partial: rows {page.offset + 1}-{page.offset + len(page.rows)} of {page.total}. "
+            "Do not add up these rows as a total. Use summarize=True if the tool has it, "
+            "or get all pages with offset."
+        )
     return ListResult(
         total=page.total,
         offset=page.offset,
         returned=len(page.rows),
         has_more=page.has_more,
+        note=note,
         rows=[_compact(row) for row in page.rows],
+    )
+
+
+def summarize_revenue(rows: list[dict[str, Any]]) -> RevenueSummary:
+    def total(key: Callable[[dict[str, Any]], str]) -> dict[str, float]:
+        sums: dict[str, float] = defaultdict(float)
+        for row in rows:
+            sums[key(row)] += row.get("net_amount") or 0
+        return {k: round(v, 2) for k, v in sorted(sums.items())}
+
+    return RevenueSummary(
+        entries=len(rows),
+        net_amount=round(sum(row.get("net_amount") or 0 for row in rows), 2),
+        by_month=total(lambda r: f"{r.get('year')}-{(r.get('month') or 0):02d}"),
+        by_department=total(lambda r: r.get("department") or "unknown"),
+        by_account=total(lambda r: r.get("account") or "unknown"),
     )
 
 
@@ -415,6 +452,76 @@ def create_server(
             compare_with=list(COMPARE_CODES),
             outlets=outlets,
         )
+
+    @mcp.tool(title="GoProfit cost lines (where costs are booked)", annotations=READ_ONLY)
+    async def goprofit_cost_lines(
+        ctx: Context[AppContext],
+        year: Annotated[Year, Field(description="Year of the first accrual month.")],
+        start_month: Month = 1,
+        months: Annotated[int, Field(ge=1, le=36, description="Number of months.")] = 1,
+        departments: Annotated[
+            list[str] | None,
+            Field(
+                description="Only these departments or outlets, for example ['Bar']. Default: all."
+            ),
+        ] = None,
+        account: Annotated[
+            str | None,
+            Field(description="Part of the account name, for example 'Pesce' or 'Assicura'."),
+        ] = None,
+        supplier: Annotated[str | None, Field(description="Part of the supplier name.")] = None,
+        document_number: str | None = None,
+        search: Annotated[
+            str | None, Field(description="Text in supplier, number, account or notes.")
+        ] = None,
+        summarize: Annotated[
+            bool,
+            Field(
+                description="Return totals by month, department, account and supplier "
+                "(all matching lines, max 5000) instead of single lines."
+            ),
+        ] = False,
+        sort: Literal["value", "date", "supplier"] = "value",
+        limit: Limit = 50,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        """Find cost lines by accrual month (competenza). A line is the part of a cost
+        document that is booked to one month, department and account.
+
+        Use it to see which documents make up a cost of goprofit_report (filter by
+        department and account), where a supplier or a cost was booked, or how one
+        document is split (supplier, document_number, and its period). Values are
+        negative for costs, like in goprofit_report. Sort 'value' shows the biggest
+        costs first.
+        """
+        context = app(ctx)
+        with tool_errors():
+            options = await context.reports.options()
+            ids = []
+            if departments:
+                ids = allocations.department_ids(departments, await context.reports.departments())
+            params = allocations.search_params(
+                year, start_month, months, options.structure_ids, ids
+            )
+            filters = _params(
+                ContoIT=account, RagioneSociale=supplier, NumeroDocumento=document_number
+            )
+            query: dict[str, Any] = {"search": search or "", "filters": filters, "params": params}
+            if summarize:
+                page = await tables.fetch_all(
+                    context.client, allocations.COST_LINES, max_rows=MAX_SUMMARY_ROWS, **query
+                )
+                return allocations.summarize(page.rows)
+            page = await tables.fetch(
+                context.client,
+                allocations.COST_LINES,
+                sort=allocations.COST_LINES.sort_columns[sort],
+                descending=sort != "value",  # Costs are negative: ascending = biggest.
+                offset=offset,
+                limit=limit,
+                **query,
+            )
+        return _list_result(page).model_dump()
 
     @mcp.tool(title="GoProfit data completeness", annotations=READ_ONLY)
     async def goprofit_data_status(
@@ -703,8 +810,18 @@ def create_server(
         descending: bool = True,
         limit: Limit = 100,
         offset: Offset = 0,
-    ) -> ListResult:
-        """List monthly revenue entries (movimenti attivi) by department and account."""
+        summarize: Annotated[
+            bool,
+            Field(
+                description="Return totals by month, department and account (all matching "
+                "entries) instead of single entries."
+            ),
+        ] = False,
+    ) -> dict[str, Any]:
+        """List monthly revenue entries (movimenti attivi) by department and account.
+
+        For totals, use summarize=True: a page has only some of the entries.
+        """
         filters = _params(
             Anno=str(year) if year else None,
             MeseText=_month_name(month),
@@ -712,6 +829,11 @@ def create_server(
             ContoIT=account,
         )
         with tool_errors():
+            if summarize:
+                everything = await tables.fetch_all(
+                    app(ctx).client, tables.REVENUE, max_rows=MAX_SUMMARY_ROWS, filters=filters
+                )
+                return summarize_revenue(everything.rows).model_dump()
             page = await tables.fetch(
                 app(ctx).client,
                 tables.REVENUE,
@@ -721,7 +843,7 @@ def create_server(
                 offset=offset,
                 limit=limit,
             )
-        return _list_result(page)
+        return _list_result(page).model_dump()
 
     @mcp.tool(title="GoProfit occupancy data", annotations=READ_ONLY)
     async def goprofit_list_occupancy(

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from . import tables
+from . import allocations, tables
 from .client import GoProfitClient
 from .reports import SUMMARY_LABEL, ReportRequest, Reports
 
@@ -23,6 +23,7 @@ REQUIRED_FIELDS = {
     "suppliers": ("id", "name"),
     "payments": ("id", "due_date", "amount"),
     "invoices_to_review": ("id", "document_date"),
+    "cost_lines": ("document_id", "month", "department", "account", "value"),
 }
 # Other sections (for example the KPIs) need occupancy data, so they can be missing.
 REQUIRED_SECTIONS = {"totals"}
@@ -90,6 +91,20 @@ async def run_selftest(client: GoProfitClient, today: date) -> list[Check]:
 
     if "options" in state:
         await check("report (Sommario, last month)", report)
+
+    async def cost_lines() -> str:
+        departments = await reports.departments()
+        month = today.month - 1 or 12
+        year = today.year if today.month > 1 else today.year - 1
+        params = allocations.search_params(year, month, 1, state["options"].structure_ids, [])
+        page = await tables.fetch(client, allocations.COST_LINES, limit=1, params=params)
+        if page.rows:
+            empty = [f for f in REQUIRED_FIELDS["cost_lines"] if page.rows[0].get(f) is None]
+            assert not empty, f"fields not read: {empty}"
+        return f"{len(departments)} departments, {page.total} lines in {year}-{month:02d}"
+
+    if "options" in state:
+        await check("cost lines (last month)", cost_lines)
 
     async def catalogue() -> str:
         found = await reports.kpi_descriptions()

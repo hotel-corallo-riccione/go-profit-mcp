@@ -207,6 +207,37 @@ write: do not call).
 Same flow with `id_reparti_<id>` checkboxes and `id_budget`. For this account it returned
 no data. Use `confrontacon=bdg1` in the main report instead.
 
+## Cost search (cost lines)
+
+### Form: `GET /gest/ricerca.php?Azione=form_ricerca_movimenti_passivi`
+
+Fields: `MetaDa` (1 start, 15 middle of the month), `MeseDa`, `AnnoDa`, `ValorePeriodo`
+(number of months, or years with `TipoPeriodo=1`), `CostiFissiPivot`,
+`RipartisciSuChiusuraPivot`, `id_reparti_<id>` checkboxes (department name in the parent
+`li`), `id_fornitori_<id>` checkboxes (all suppliers), `NoteMovimento`. Hidden:
+`Azione=ricerca_movimenti_passivi`, `ParametroRicerca=1`,
+`DataCampoTabella=DataCompetenza`, `CostoRicavo=C`, `id_strutture_concat_work`,
+`id_reparti_concat_work`, `NumeroStrutture`. The accounts (`Conti`) load after a
+department is selected.
+
+### Results: `GET /gest/ricerca.php?Azione=ricerca_movimenti_passivi&...`
+
+The same fields as GET parameters work (the report drill-down links use them). The page
+("Elenco Ricerca Movimenti Passivi Dati Raggruppati") has a bootstrap table with the data
+URL: the same parameters plus `get_data_bs_vReportData2Slow=1&IDTableCheck=vReportData2Slow`.
+No `id_reparti_*` = all departments.
+
+One row per part of a document in one accrual month, department and account:
+`RagioneSociale`, `CodiceEconomico`, `DataMovimento` (document date), `NumeroDocumento`,
+`Mese`, `Anno` (accrual), `0` (property), `RepartoIT`, `ContoIT` ("Group -> Account"),
+`Valore` (negative for costs), `NoteMovimento`, `Azioni` (`id_movimenti`). Filter
+columns: all except `DataMovimento`, `Valore`, `NoteMovimento`. Fast (under 1 s).
+
+Checked: for one outlet and two months, the sum of `Valore` equals "Costi" in the report
+dashboard.
+
+`Azione=ricerca_movimenti_attivi` (with `Conto`) is the same for revenue. Not used yet.
+
 ## Other endpoints (not used yet)
 
 - `/gest/funzionitrasversali.php` (POST `Azione=...`): form helpers, for example

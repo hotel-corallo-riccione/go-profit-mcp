@@ -21,6 +21,7 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `reports.py` | Report options, outlets, KPI catalogue, report request and data, P&L tree, cache. |
 | `dashboard.py` | KPI dashboard tables of a report page: parse, number formats, merge values and changes. |
 | `checks.py` | Data status per month (what is entered) and data checks (documents that look wrong). |
+| `allocations.py` | Cost lines (cost search "Dati Raggruppati"): departments, parameters, summary. |
 | `selftest.py` | Read-only check of every endpoint (`goprofit-mcp selftest`). |
 | `discover.py` | Development tool: maps pages, scripts, endpoints, `Azione` values and tables. |
 | `server.py` | MCP server (`MCPServer`, SDK v2). Tools and server instructions. |
@@ -108,6 +109,16 @@ new email for each tool call.
   dd/mm/yyyy`). `Impostata per Singoli Articoli` (each line has its own period) gives no
   values.
 - `fetch_all` gets all pages (200 rows each) for summaries. Limit: 5000 rows.
+- A result that is only one page has a `note`: do not add up these rows. Tools that the
+  model uses for totals have `summarize=True` (costs, revenue, cost lines).
+
+## Cost lines
+
+- `goprofit_cost_lines`: the cost search by accrual month. Parameters: period (year,
+  start month, months), departments (names from the search form, resolved to
+  `id_reparti_<id>`), and filters on account, supplier, document number, plus `search`.
+- Default sort: value ascending, so the biggest costs come first (costs are negative).
+- `summarize=True`: totals by month, department, account and supplier (top 25).
 
 ## Reports
 
@@ -165,7 +176,7 @@ one year (about 75 s):
 `goprofit-mcp selftest` needs a saved session and never logs in. It checks: session,
 report options, outlets, a one-month Sommario report (rows and the `totals` section), KPI
 catalogue, and one row of every list (the main fields must be read). Exit code 1 if a
-check fails.
+check fails. It also checks the cost search (one month).
 
 ## MCP tools
 
@@ -179,9 +190,10 @@ check fails.
 | `goprofit_kpis` | yes | GoProfit dashboard: KPIs, totals, occupancy, labour %, top 10 lists. |
 | `goprofit_data_status` | yes | What is entered per month, and what looks missing. |
 | `goprofit_check_data` | yes | Cost documents that look wrong. |
+| `goprofit_cost_lines` | yes | Where costs are booked: lines by month, department, account. |
 | `goprofit_list_costs` | yes | Cost documents with filters. |
 | `goprofit_summarize_costs` | yes | Cost totals by month, cost type, supplier. |
-| `goprofit_list_revenue` | yes | Monthly revenue by department and account. |
+| `goprofit_list_revenue` | yes | Monthly revenue by department and account. `summarize` for totals. |
 | `goprofit_list_occupancy` | yes | Occupancy and consumption data by month. |
 | `goprofit_list_suppliers` | yes | Suppliers. |
 | `goprofit_list_payments` | yes | Payment due dates. |

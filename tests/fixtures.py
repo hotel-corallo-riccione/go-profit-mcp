@@ -160,6 +160,38 @@ def cost_row(number: int, supplier: str = "Fornitore Uno", day: str = "15/03/202
     }
 
 
+SEARCH_FORM = """<html><body><form method="post" action="/gest/ricerca.php"><ul>
+<li class="list-group-item"> Bar <label class="checkbox">
+  <input class="checkbox_ricerca_reparti" name="id_reparti_901" type="checkbox" value="901">
+</label></li>
+<li class="list-group-item"> Ristorante Uno <label class="checkbox">
+  <input class="checkbox_ricerca_reparti" name="id_reparti_902" type="checkbox" value="902">
+</label></li>
+<li class="list-group-item"> Ristorante Due <label class="checkbox">
+  <input class="checkbox_ricerca_reparti" name="id_reparti_903" type="checkbox" value="903">
+</label></li></ul>
+<input type="checkbox" name="id_fornitori_1" value="1">
+<input type="hidden" name="Azione" value="ricerca_movimenti_passivi">
+</form></body></html>"""
+
+
+def cost_line(document: int, account: str, value: str, month: str = "3") -> dict:
+    return {
+        "RagioneSociale": "Fornitore Uno",
+        "CodiceEconomico": "01234567890",
+        "DataMovimento": "15/03/2026",
+        "NumeroDocumento": f"N{document}",
+        "Mese": month,
+        "Anno": "2026",
+        "0": "Hotel Prova",
+        "RepartoIT": "Ristorante",
+        "ContoIT": account,
+        "Valore": value,
+        "NoteMovimento": "Array",
+        "Azioni": f'<a href="/gest/movimenti.php?Azione=form_x&id_movimenti={document}">x</a>',
+    }
+
+
 def payment_row(row_id: int, paid: bool) -> dict:
     checked = " checked" if paid else ""
     return {
