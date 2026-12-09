@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import httpx2
 import pytest
 
-from goprofit_mcp.client import LOGIN_ENDPOINT, GoProfitClient
+from goprofit_mcp.client import LOGIN_ENDPOINT, SESSION_API, GoProfitClient
 from goprofit_mcp.config import Settings
 from goprofit_mcp.state import StateStore
 
@@ -63,6 +64,7 @@ class FakeGoProfit:
         self.login_posts: list[dict[str, str]] = []
         self.valid: set[str] = set()
         self.waiting_code: set[str] = set()
+        self.keepalive_calls = 0
         self._next_id = 0
         self.transport = httpx2.MockTransport(self.handle)
 
@@ -85,11 +87,29 @@ class FakeGoProfit:
         if path == LOGIN_ENDPOINT and request.method == "POST":
             return self._login(sid, parse_multipart(request))
 
+        if path == SESSION_API:
+            return self._session_api(sid, request)
+
         if sid in self.valid and path in self.pages:
             return httpx2.Response(200, html=self.pages[path])
         if sid in self.valid:
             return httpx2.Response(404, html="<html>not found</html>")
         return httpx2.Response(302, headers={"location": f"{BASE_URL}/login"})
+
+    def _session_api(self, sid: str | None, request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            action = parse_qs(request.content.decode()).get("Azione", [""])[0]
+        else:
+            action = request.url.params.get("Azione", "")
+        if sid not in self.valid:
+            return httpx2.Response(200, json={"success": False})
+        if action == "get_remaining_seconds":
+            reply = {"success": True, "remainingSeconds": 1200, "passedSeconds": 240}
+            return httpx2.Response(200, json={**reply, "lifetime": "1440"})
+        if action == "upd_remaining_seconds":
+            self.keepalive_calls += 1
+            return httpx2.Response(200, json={"success": True})
+        raise AssertionError(f"unexpected session action {action!r}")
 
     def _login(self, sid: str | None, fields: dict[str, str]) -> httpx2.Response:
         self.login_posts.append(fields)

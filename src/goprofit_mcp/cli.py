@@ -1,4 +1,4 @@
-"""Command line: goprofit-mcp serve | login | status | logout | discover."""
+"""Command line: goprofit-mcp serve | login | status | logout | keepalive | discover."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from pathlib import Path
 
 from .client import GoProfitClient, GoProfitError, LoginStatus
 from .config import Settings
+
+log = logging.getLogger("goprofit_mcp.cli")
 
 
 def _client() -> GoProfitClient:
@@ -40,8 +42,27 @@ async def _login(code: str | None, new_code: bool) -> int:
 
 async def _status() -> int:
     async with _client() as client:
-        print(json.dumps(client.status(), indent=2))
+        session = await client.session_info()
+        print(json.dumps({**client.status(), "session": session}, indent=2))
     return 0
+
+
+async def _keepalive(interval: int) -> int:
+    """Run until stopped. Keeps the saved session alive. Never starts a login."""
+    async with _client() as client:
+        alive: bool | None = None
+        while True:
+            try:
+                now_alive = await client.keep_alive()
+            except Exception as error:  # Network errors: try again at the next interval.
+                log.warning("Keepalive failed: %s", error)
+            else:
+                if now_alive != alive:
+                    log.info(
+                        "Session %s", "active" if now_alive else "not active, waiting for login"
+                    )
+                alive = now_alive
+            await asyncio.sleep(interval)
 
 
 async def _logout() -> int:
@@ -77,6 +98,11 @@ def main(argv: list[str] | None = None) -> None:
     commands.add_parser("status", help="show the saved login state")
     commands.add_parser("logout", help="delete the saved session")
 
+    keep = commands.add_parser(
+        "keepalive", help="keep the saved session alive (runs until stopped)"
+    )
+    keep.add_argument("--interval", type=int, default=600, help="seconds between calls")
+
     disc = commands.add_parser("discover", help="map the web app (development tool)")
     disc.add_argument("--out", type=Path, help="output folder (default: capture/<time>)")
     disc.add_argument("--depth", type=int, default=1, help="link depth from the home page")
@@ -103,11 +129,15 @@ def main(argv: list[str] | None = None) -> None:
             code = asyncio.run(_status())
         elif args.command == "logout":
             code = asyncio.run(_logout())
+        elif args.command == "keepalive":
+            code = asyncio.run(_keepalive(args.interval))
         else:
             code = asyncio.run(_discover(args.out, args.depth, args.max_pages, args.delay))
     except GoProfitError as error:
         print(f"Error: {error}", file=sys.stderr)
         code = 1
+    except KeyboardInterrupt:
+        code = 130
     sys.exit(code)
 
 

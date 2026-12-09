@@ -2,7 +2,12 @@
 
 This is a development tool. It logs in, opens the menu pages with GET only, saves the
 HTML and the JavaScript files, and makes a summary of the endpoints, the form actions
-("Azione" values) and the forms. The output holds real data: keep it out of git.
+("Azione" values), the forms and the data tables. The output holds real data: keep it
+out of git.
+
+GoProfit runs some changes with a plain GET link (for example
+`?Azione=elimina_movimenti_passivi&id_movimenti=...`). So a link with an `Azione` is
+opened only if the action name looks like a read action (READ_ACTION).
 """
 
 from __future__ import annotations
@@ -15,16 +20,25 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qs, urldefrag, urljoin, urlsplit
 
 from . import html
 from .client import GoProfitClient
 
 log = logging.getLogger(__name__)
 
-# Links with these words can change data or end the session. Never open them.
+# Links with these words can change data, end the session or start a big download.
 UNSAFE_LINK = re.compile(
-    r"logout|log-out|esci|disconnett|elimina|cancella|rimuovi|delete|remove|azione=",
+    r"logout|log-out|disconnett|elimina|cancella|rimuovi|delete|remove|del_|upd_|salva|"
+    r"export|download|scarica|stampa|invia|send|duplica|importa_|esegui|sincronizza|"
+    # "New record" forms: some apps make a draft record when the form opens.
+    r"aggiungi|nuovo|nuova",
+    re.IGNORECASE,
+)
+# Action names that only show data or an empty form.
+READ_ACTION = re.compile(
+    r"^(elenco|lista|form|ricerca|visualizza|dettaglio|scheda|report|storia|movimento_storia|"
+    r"storico|scadenziario|contenuto|release|collegamenti|gest_dati|get_)",
     re.IGNORECASE,
 )
 SKIP_EXTENSIONS = (".pdf", ".xls", ".xlsx", ".csv", ".zip", ".doc", ".docx", ".png", ".jpg")
@@ -36,6 +50,8 @@ ENDPOINT_PATTERNS = [
     re.compile(r"""\bajax\s*:\s*""" + _QUOTED),
     re.compile(r"""\$\.(?:get|post|getJSON)\(\s*""" + _QUOTED),
     re.compile(r"""\bfetch\(\s*""" + _QUOTED),
+    re.compile(r"""data-url=["']([^"']+)["']"""),
+    re.compile(r"""open_new_modal\(\s*""" + _QUOTED),
 ]
 ACTION_PATTERNS = [
     re.compile(r"""Azione["']?\s*[:=,]\s*["'`]([\w-]+)["'`]"""),
@@ -62,9 +78,10 @@ def is_safe_link(url: str, host: str) -> bool:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or parts.hostname != host:
         return False
-    if parts.path.lower().endswith(SKIP_EXTENSIONS):
+    if parts.path.lower().endswith(SKIP_EXTENSIONS) or UNSAFE_LINK.search(url):
         return False
-    return not UNSAFE_LINK.search(url)
+    actions = parse_qs(parts.query).get("Azione", [])
+    return all(READ_ACTION.match(action) for action in actions)
 
 
 def _slug(url: str) -> str:
@@ -76,6 +93,7 @@ def _slug(url: str) -> str:
 @dataclass
 class Discovery:
     pages: dict[str, dict] = field(default_factory=dict)
+    tables: dict[str, dict] = field(default_factory=dict)  # data-url -> sample info
     scripts: dict[str, str] = field(default_factory=dict)  # url -> saved file
     external_scripts: set[str] = field(default_factory=set)
     endpoints: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
@@ -91,6 +109,7 @@ class Discovery:
     def summary(self) -> dict:
         return {
             "pages": self.pages,
+            "tables": self.tables,
             "scripts": self.scripts,
             "external_scripts": sorted(self.external_scripts),
             "endpoints": {k: sorted(v) for k, v in sorted(self.endpoints.items())},
@@ -111,6 +130,7 @@ async def discover(
     host = urlsplit(client.settings.base_url).hostname or ""
     (out_dir / "pages").mkdir(parents=True, exist_ok=True)
     (out_dir / "js").mkdir(parents=True, exist_ok=True)
+    (out_dir / "tables").mkdir(parents=True, exist_ok=True)
     result = Discovery()
 
     start = await client.home()
@@ -139,8 +159,17 @@ async def discover(
         result.pages[url] = {
             "file": file_name,
             "title": doc.title.get_text(strip=True) if doc.title else "",
+            "heading": _heading(doc),
             "forms": _forms(doc),
+            "tables": [],
         }
+
+        for table in doc.find_all("table", attrs={"data-url": True}):
+            data_url = urljoin(url, table["data-url"])
+            result.pages[url]["tables"].append(data_url)
+            if data_url not in result.tables and is_safe_link(data_url, host):
+                result.tables[data_url] = await _sample_table(client, data_url, table, out_dir)
+                await asyncio.sleep(delay)
 
         for tag in doc.find_all("script", src=True):
             script_url = urljoin(url, tag["src"])
@@ -168,6 +197,40 @@ async def discover(
     summary["created_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     return result
+
+
+def _heading(doc) -> str:
+    for name in ("h1", "h2", "h3", "h4"):
+        tag = doc.find(name)
+        if tag and tag.get_text(strip=True):
+            return tag.get_text(" ", strip=True)[:120]
+    return ""
+
+
+async def _sample_table(client: GoProfitClient, data_url: str, table, out_dir: Path) -> dict:
+    """Get one row of a bootstrap-table data URL, to learn its fields."""
+    columns = [
+        {"field": th.get("data-field"), "title": th.get_text(" ", strip=True)}
+        for th in table.find_all("th")
+    ]
+    info: dict = {
+        "table_id": table.get("id"),
+        "side_pagination": table.get("data-side-pagination"),
+        "columns": columns,
+    }
+    try:
+        response = await client.get(data_url, ajax=True, params={"offset": "0", "limit": "1"})
+        data = response.json()
+    except Exception as error:
+        info["error"] = str(error)
+        return info
+    rows = data.get("rows") if isinstance(data, dict) else data
+    info["total"] = data.get("total") if isinstance(data, dict) else None
+    info["row_keys"] = list(rows[0].keys()) if rows and isinstance(rows[0], dict) else []
+    file_name = f"{table.get('id') or _slug(data_url)}.json"
+    (out_dir / "tables" / file_name).write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    info["file"] = f"tables/{file_name}"
+    return info
 
 
 def _forms(doc) -> list[dict]:

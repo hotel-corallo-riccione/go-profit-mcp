@@ -146,6 +146,15 @@ async def test_write_allowed(make_client, fake: FakeGoProfit):
     assert fake.requests[-1].headers["x-requested-with"] == "XMLHttpRequest"
 
 
+async def test_params_are_merged_with_url_query(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    fake.pages["/gest/m.php"] = "{}"
+    client = make_client()
+    await client.get("/gest/m.php?Azione=elenco&get_data=1", params={"limit": "5"})
+    params = fake.requests[-1].url.params
+    assert (params["Azione"], params["get_data"], params["limit"]) == ("elenco", "1", "5")
+
+
 async def test_other_account_does_not_reuse_session(make_client, fake: FakeGoProfit):
     fake.two_factor = False
     await make_client().start_login()
@@ -160,6 +169,54 @@ async def test_forget_session(make_client, fake: FakeGoProfit, settings):
     client.forget_session()
     assert not client.logged_in
     assert not (settings.state_dir / "session.json").exists()
+
+
+async def test_session_info_and_keep_alive(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    client = make_client()
+    assert await client.session_info() is None  # No session: no request, no login.
+    assert await client.keep_alive() is False
+    assert fake.requests == []
+
+    await client.start_login()
+    info = await client.session_info()
+    assert info == {"remaining_seconds": 1200, "idle_seconds": 240, "lifetime_seconds": 1440}
+    assert await client.keep_alive() is True
+    assert fake.keepalive_calls == 1
+
+
+async def test_keep_alive_never_logs_in(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    client = make_client()
+    await client.start_login()
+    posts = len(fake.login_posts)
+    fake.valid.clear()
+
+    assert await client.keep_alive() is False
+    assert not client.logged_in
+    assert len(fake.login_posts) == posts
+
+
+async def test_processes_share_the_session(make_client, fake: FakeGoProfit):
+    """The MCP server uses a login made later with the CLI."""
+    fake.two_factor = False
+    server = make_client()
+    cli = make_client()
+    await cli.start_login()
+    posts = len(fake.login_posts)
+
+    response = await server.get(HOME_PATH)
+    assert response.status_code == 200
+    assert len(fake.login_posts) == posts
+
+
+async def test_code_from_other_process(make_client, fake: FakeGoProfit):
+    """The MCP server asked for the code, the user types it in the CLI."""
+    server = make_client()
+    cli = make_client()
+    await server.start_login()
+    assert await cli.verify_code("123456") is LoginStatus.LOGGED_IN
+    assert (await server.get(HOME_PATH)).status_code == 200
 
 
 def test_parse_json_ignores_php_warnings():

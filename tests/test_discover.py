@@ -38,8 +38,13 @@ def test_find_actions():
     ("url", "safe"),
     [
         ("https://goprofit.test/panelbs4dev/costi.php", True),
+        ("https://goprofit.test/gest/movimenti.php?Azione=elenco_movimenti_passivi", True),
+        ("https://goprofit.test/gest/movimenti.php?Azione=form_gestisci_movimenti_ac&id=3", True),
+        ("https://goprofit.test/gest/movimenti.php?Azione=elimina_movimenti_passivi&id=3", False),
+        ("https://goprofit.test/gest/movimenti.php?Azione=elenco_x&export_excel=1", False),
+        ("https://goprofit.test/gest/x.php?Azione=nuova_azione_sconosciuta", False),
+        ("https://goprofit.test/panelbs4dev/lib/login.php?logout=1", False),
         ("https://goprofit.test/logout", False),
-        ("https://goprofit.test/panelbs4dev/lib/x.php?Azione=elimina&id=3", False),
         ("https://goprofit.test/panelbs4dev/report.pdf", False),
         ("https://other.test/page", False),
         ("javascript:void(0)", False),
@@ -55,12 +60,16 @@ async def test_discover_follows_only_safe_links(make_client, fake: FakeGoProfit,
         HOME_PATH: """<html><head><title>Home</title>
             <script src="/panelbs4dev/js/app.js"></script>
             <script src="https://cdn.example/jquery.js"></script></head><body>
-            <a href="/panelbs4dev/costi.php">Costi</a>
+            <a href="/panelbs4dev/costi.php?Azione=elenco_costi">Costi</a>
             <a href="/panelbs4dev/logout.php">Esci</a>
             <a href="/panelbs4dev/lib/x.php?Azione=elimina&id=1">Elimina</a>
             <form id="f1" method="post"><input type="hidden" name="Azione" value="salva"></form>
             </body></html>""",
-        "/panelbs4dev/costi.php": "<html><title>Costi</title></html>",
+        "/panelbs4dev/costi.php": """<html><title>Costi</title><body><h4>Elenco costi</h4>
+            <table id="tab_costi" data-toggle="table" data-side-pagination="server"
+              data-url="/panelbs4dev/costi.php?Azione=elenco_costi&get_data=1">
+              <thead><tr><th data-field="Totale">Totale</th></tr></thead></table>
+            </body></html>""",
         "/panelbs4dev/js/app.js": "$.ajax({url: '/panelbs4dev/lib/costi.php'});",
     }
     client = make_client()
@@ -77,3 +86,11 @@ async def test_discover_follows_only_safe_links(make_client, fake: FakeGoProfit,
     summary = json.loads((out / "summary.json").read_text())
     assert "https://cdn.example/jquery.js" in summary["external_scripts"]
     assert len(summary["pages"]) == 2
+
+    table_url = "https://goprofit.test/panelbs4dev/costi.php?Azione=elenco_costi&get_data=1"
+    table = summary["tables"][table_url]
+    assert table["table_id"] == "tab_costi"
+    assert table["columns"] == [{"field": "Totale", "title": "Totale"}]
+    sample = [r for r in fake.requests if r.url.params.get("get_data") == "1"][0]
+    assert sample.url.params["limit"] == "1"
+    assert sample.headers["x-requested-with"] == "XMLHttpRequest"

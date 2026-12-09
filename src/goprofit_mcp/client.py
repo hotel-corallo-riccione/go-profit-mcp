@@ -27,6 +27,9 @@ log = logging.getLogger(__name__)
 
 LOGIN_PAGE = "/login"
 LOGIN_ENDPOINT = "/panelbs4dev/lib/login3.php"
+# Session API of the web app. Never call Azione=del_remaining_seconds: it ends the session.
+SESSION_API = "/panelbs4dev/api/Session.php"
+AJAX_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
 LOGIN_FORM_ID = "form_login"
 TWO_FACTOR_FORM_ID = "form_2factor"
 TWO_FACTOR_SECTION = "div_login_codice"
@@ -173,6 +176,19 @@ class GoProfitClient:
         self._state = SessionState(username=self.settings.username)
         self._store.clear()
 
+    def _sync_from_disk(self) -> None:
+        """Use the state file if another process (CLI, keepalive) changed it."""
+        disk = self._store.load()
+        if disk.username != self.settings.username or disk.updated_at <= self._state.updated_at:
+            return
+        self._state = disk
+        self._http.cookies.clear()
+        self._restore_cookies()
+
+    def _mark_logged_out(self) -> None:
+        self._state.logged_in_at = None
+        self._save()
+
     def _restore_cookies(self) -> None:
         now = time.time()
         for cookie in self._state.cookies:
@@ -182,9 +198,8 @@ class GoProfitClient:
                 cookie.name, cookie.value, domain=cookie.domain, path=cookie.path
             )
 
-    def _save(self) -> None:
-        self._state.username = self.settings.username
-        self._state.cookies = [
+    def _cookie_list(self) -> list[StoredCookie]:
+        return [
             StoredCookie(
                 name=c.name,
                 value=c.value or "",
@@ -195,7 +210,16 @@ class GoProfitClient:
             )
             for c in self._http.cookies.jar
         ]
+
+    def _save(self) -> None:
+        self._state.username = self.settings.username
+        self._state.cookies = self._cookie_list()
+        self._state.updated_at = time.time()
         self._store.save(self._state)
+
+    def _save_if_cookies_changed(self) -> None:
+        if self._cookie_list() != self._state.cookies:
+            self._save()
 
     # ------------------------------------------------------------------ login
 
@@ -232,6 +256,7 @@ class GoProfitClient:
         a recent pending code is used again unless new_code is True.
         """
         username, password = self._credentials()
+        self._sync_from_disk()
         pending = self._state.pending_2fa
         if (
             pending
@@ -283,6 +308,7 @@ class GoProfitClient:
 
     async def verify_code(self, code: str) -> LoginStatus:
         """Login step 2: send the code from the GoProfit email."""
+        self._sync_from_disk()
         pending = self._state.pending_2fa
         if pending is None:
             raise AuthError("No login is waiting for a code. Start the login first.")
@@ -314,9 +340,11 @@ class GoProfitClient:
 
     async def ensure_logged_in(self) -> None:
         """Log in if there is no session. Raise TwoFactorRequired if a code is needed."""
+        self._sync_from_disk()
         if self.logged_in:
             return
         async with self._lock:
+            self._sync_from_disk()
             if self.logged_in:
                 return
             if await self.start_login() is LoginStatus.CODE_REQUIRED:
@@ -358,18 +386,23 @@ class GoProfitClient:
             headers = dict(kwargs.pop("headers", None) or {})
             headers.setdefault("X-Requested-With", "XMLHttpRequest")
             kwargs["headers"] = headers
+        params = kwargs.pop("params", None)
+        if params:
+            # httpx2 replaces the query of the URL with params. GoProfit URLs already have
+            # a query (Azione=...), so merge instead.
+            url = str(httpx2.URL(url).copy_merge_params(params))
 
         await self.ensure_logged_in()
         response = await self._http.request(method, url, **kwargs)
         if self._is_login_page(response):
             log.info("GoProfit session ended, logging in again")
-            self._state.logged_in_at = None
+            self._mark_logged_out()
             await self.ensure_logged_in()
             response = await self._http.request(method, url, **kwargs)
             if self._is_login_page(response):
                 raise SessionExpired("GoProfit shows the login page after a new login.")
         response.raise_for_status()
-        self._save()
+        self._save_if_cookies_changed()
         return response
 
     async def get(self, url: str, **kwargs: Any) -> httpx2.Response:
@@ -388,3 +421,44 @@ class GoProfitClient:
         """Get the page that GoProfit opens after login."""
         await self.ensure_logged_in()
         return await self.get(self._state.home_url or "/")
+
+    # ---------------------------------------------------------------- session
+
+    async def session_info(self) -> dict[str, int] | None:
+        """Ask GoProfit for the time left in the session. None if there is no session.
+
+        This call does not reset the idle timer and never starts a login.
+        """
+        self._sync_from_disk()
+        if not self.logged_in:
+            return None
+        response = await self._http.get(
+            SESSION_API, params={"Azione": "get_remaining_seconds"}, headers=AJAX_HEADERS
+        )
+        data = None if self._is_login_page(response) else parse_json(response)
+        if not data or not data.get("success") or data.get("remainingSeconds") is None:
+            self._mark_logged_out()
+            return None
+        return {
+            "remaining_seconds": int(data["remainingSeconds"]),
+            "idle_seconds": int(data.get("passedSeconds") or 0),
+            "lifetime_seconds": int(data.get("lifetime") or 0),
+        }
+
+    async def keep_alive(self) -> bool:
+        """Reset the idle timer, like the web app does. Never starts a login.
+
+        Returns False if there is no session.
+        """
+        self._sync_from_disk()
+        if not self.logged_in:
+            return False
+        response = await self._http.post(
+            SESSION_API, data={"Azione": "upd_remaining_seconds"}, headers=AJAX_HEADERS
+        )
+        data = None if self._is_login_page(response) else parse_json(response)
+        if not data or not data.get("success"):
+            self._mark_logged_out()
+            return False
+        self._save_if_cookies_changed()
+        return True

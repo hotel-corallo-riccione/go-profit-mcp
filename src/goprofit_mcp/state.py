@@ -30,6 +30,8 @@ class PendingTwoFactor(BaseModel):
 
 
 class SessionState(BaseModel):
+    # Time of the last save. Other processes (CLI, keepalive) use it to see changes.
+    updated_at: float = 0.0
     username: str | None = None
     cookies: list[StoredCookie] = Field(default_factory=list)
     home_url: str | None = None

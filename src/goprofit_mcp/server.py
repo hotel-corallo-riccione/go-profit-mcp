@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -16,6 +18,8 @@ from pydantic import BaseModel, Field
 
 from .client import GoProfitClient, GoProfitError, LoginStatus
 from .config import Settings
+
+log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """\
 GoProfit (goprofit.cloud) is an Italian cost control platform for hotels and other
@@ -45,6 +49,9 @@ class ConnectionStatus(BaseModel):
     waiting_for_email_code: bool
     code_requested_at: float | None
     write_enabled: bool
+    session_seconds_left: int | None = Field(
+        default=None, description="Seconds until GoProfit ends the idle session (live check)."
+    )
 
 
 class LoginResult(BaseModel):
@@ -69,15 +76,30 @@ def tool_errors() -> Iterator[None]:
         raise ToolError(f"Cannot reach GoProfit: {error}") from error
 
 
+async def keep_alive_loop(client: GoProfitClient, interval: float) -> None:
+    """Reset the GoProfit idle timer at each interval. Never starts a login."""
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            if not await client.keep_alive():
+                log.debug("Keepalive: no GoProfit session")
+        except Exception as error:  # Network errors must not stop the loop.
+            log.warning("Keepalive failed: %s", error)
+
+
 def create_server(client_factory: Callable[[], GoProfitClient] | None = None) -> MCPServer:
     """Make the server. Tests give a client_factory with a fake GoProfit."""
 
     @asynccontextmanager
     async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
         client = client_factory() if client_factory else GoProfitClient(Settings())
+        interval = client.settings.keepalive_interval
+        task = asyncio.create_task(keep_alive_loop(client, interval)) if interval > 0 else None
         try:
             yield AppContext(client=client)
         finally:
+            if task:
+                task.cancel()
             await client.aclose()
 
     mcp = MCPServer("GoProfit", instructions=INSTRUCTIONS, lifespan=lifespan)
@@ -89,9 +111,20 @@ def create_server(client_factory: Callable[[], GoProfitClient] | None = None) ->
         title="GoProfit connection status",
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
     )
-    async def goprofit_status(ctx: Context[AppContext]) -> ConnectionStatus:
-        """Show the login state of the GoProfit connection. Does not contact GoProfit."""
-        return ConnectionStatus(**client_of(ctx).status())
+    async def goprofit_status(
+        ctx: Context[AppContext],
+        check: Annotated[
+            bool, Field(description="Ask GoProfit if the session is still valid.")
+        ] = True,
+    ) -> ConnectionStatus:
+        """Show the login state of the GoProfit connection. Never starts a login."""
+        client = client_of(ctx)
+        seconds_left = None
+        if check:
+            with tool_errors():
+                info = await client.session_info()
+            seconds_left = info["remaining_seconds"] if info else None
+        return ConnectionStatus(**client.status(), session_seconds_left=seconds_left)
 
     @mcp.tool(
         title="Log in to GoProfit",

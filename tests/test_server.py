@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from mcp import Client
 
-from goprofit_mcp.server import create_server
+from goprofit_mcp.server import create_server, keep_alive_loop
 
 pytestmark = pytest.mark.anyio
 
@@ -44,3 +46,14 @@ async def test_login_with_code(mcp_client):
 
     status = await mcp_client.call_tool("goprofit_status", {})
     assert status.structured_content["logged_in"] is True
+    assert status.structured_content["session_seconds_left"] == 1200
+
+
+async def test_keep_alive_loop(make_client, fake):
+    fake.two_factor = False
+    client = make_client()
+    await client.start_login()
+    task = asyncio.create_task(keep_alive_loop(client, 0.01))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    assert fake.keepalive_calls >= 2
