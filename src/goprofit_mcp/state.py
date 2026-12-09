@@ -1,0 +1,67 @@
+"""Session state that stays between runs: cookies and a pending 2FA login.
+
+The file holds session cookies, so it is written with mode 600.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+
+from pydantic import BaseModel, Field, ValidationError
+
+
+class StoredCookie(BaseModel):
+    name: str
+    value: str
+    domain: str
+    path: str = "/"
+    expires: int | None = None
+    secure: bool = False
+
+
+class PendingTwoFactor(BaseModel):
+    """Login step 1 passed and GoProfit sent a code by email."""
+
+    fields: dict[str, str] = Field(default_factory=dict)
+    requested_at: float
+
+
+class SessionState(BaseModel):
+    username: str | None = None
+    cookies: list[StoredCookie] = Field(default_factory=list)
+    home_url: str | None = None
+    logged_in_at: float | None = None
+    pending_2fa: PendingTwoFactor | None = None
+
+
+class StateStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load(self) -> SessionState:
+        try:
+            return SessionState.model_validate_json(self.path.read_text("utf-8"))
+        except FileNotFoundError:
+            return SessionState()
+        except (ValidationError, json.JSONDecodeError, OSError):
+            # A broken file is not worth a crash: start from a clean state.
+            return SessionState()
+
+    def save(self, state: SessionState) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.path.parent, 0o700)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".session-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(state.model_dump_json(indent=2))
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
