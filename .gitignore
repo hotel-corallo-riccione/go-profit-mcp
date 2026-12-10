@@ -10,3 +10,6 @@ dist/
 .env
 capture/
 *.har
+
+# Private notes (handoffs, real data). Never commit.
+docs/private/

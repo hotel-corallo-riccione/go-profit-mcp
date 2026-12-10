@@ -7,3 +7,4 @@
   `confirm=True`. See `docs/SPECS.md`.
 - Do not send many login requests. Each one can send an email code to the account owner.
 - `discover` and manual tests on the real app: GET only, unless the user asks.
+- Private notes (handoffs, notes with real data) go in `docs/private/`. Git ignores it.
