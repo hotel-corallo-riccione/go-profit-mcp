@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- License: GNU AGPL 3.0 or later.
 - Project setup: Python package, `uv`, MCP SDK v2.
 - Login to GoProfit with the email code (2FA). The session is saved and used again.
 - New login when the GoProfit session ends.

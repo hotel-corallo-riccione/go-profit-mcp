@@ -193,3 +193,13 @@ it starts. Every saved change is written to `~/.local/state/goprofit-mcp/audit.j
 - The copy of your invoice lines (`history.sqlite`) and the log of the changes
   (`audit.jsonl`) are in the same folder. Only your user can read them.
 - The tool sends your data only to GoProfit and to the AI assistant that you use.
+
+## License
+
+Copyright © 2026 Spado.
+
+This tool is free software under the GNU Affero General Public License, version 3 or
+later (see [LICENSE](LICENSE)). You can use it, change it and share it. If you share a
+changed version, or let other people use a changed version over a network (for example
+as an online service), you must also give them its source code under the same license.
+There is no warranty.
