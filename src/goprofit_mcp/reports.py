@@ -41,12 +41,6 @@ CompareWith = Literal[
     "previous_year",
     "two_years_ago",
     "three_years_ago",
-    "budget_1",
-    "budget_2",
-    "budget_3",
-    "historic_1",
-    "historic_2",
-    "historic_3",
 ]
 Depreciation = Literal["include", "exclude", "only"]
 CostBehaviour = Literal["all", "fixed", "variable"]
@@ -57,12 +51,8 @@ COMPARE_CODES: dict[str, str] = {
     "previous_year": "a-1",
     "two_years_ago": "a-2",
     "three_years_ago": "a-3",
-    "budget_1": "bdg1",
-    "budget_2": "bdg2",
-    "budget_3": "bdg3",
-    "historic_1": "sto1",
-    "historic_2": "sto2",
-    "historic_3": "sto3",
+    # GoProfit can also compare with budgets (bdg1-bdg3) and historic data (sto1-sto3).
+    # This account has no data in them, so they are not offered. See DECISIONS D20.
 }
 DEPRECIATION_CODES = {"include": "inc", "exclude": "esc", "only": "solo"}
 COST_BEHAVIOUR_CODES = {"all": "-1", "fixed": "1", "variable": "0"}

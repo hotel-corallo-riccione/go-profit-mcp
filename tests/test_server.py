@@ -203,7 +203,7 @@ async def test_list_tools_answer(mcp_client, fake):
         ("goprofit_list_revenue", {"year": 2026, "month": 1}),
         ("goprofit_list_occupancy", {"metric": "Presenze"}),
         ("goprofit_list_suppliers", {"search": "x"}),
-        ("goprofit_list_payments", {"status": "unpaid", "due_from": "2026-12-01"}),
+        ("goprofit_list_payments", {"due_from": "2026-12-01"}),
         ("goprofit_list_invoices_to_review", {}),
     ]:
         result = await mcp_client.call_tool(name, args)

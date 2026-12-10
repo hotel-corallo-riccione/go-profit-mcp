@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 INSTRUCTIONS = """\
 GoProfit (goprofit.cloud) is an Italian cost control platform for hotels and other
 hospitality businesses. It uses the USALI model: revenue and costs per department,
-GOP, EBITDA, net income, budgets, occupancy data and payment due dates.
+GOP, EBITDA, net income, occupancy data and payment due dates.
 
 Data completeness: before you explain why a recent month is better or worse, call
 goprofit_data_status. GoProfit only shows what was entered: a month without payroll or
@@ -51,14 +51,14 @@ Which tool to use:
 - KPIs and values per guest, room or m², labour cost %, break-even, profit by
   department, top costs and top suppliers: goprofit_kpis. Use GoProfit's values. Do not
   compute KPIs yourself from other tools.
-- Profit and loss tree, comparisons with last year or budget: goprofit_report. Start
+- Profit and loss tree, comparisons with previous years: goprofit_report. Start
   with a small depth, then use `branch` to go deeper.
 - Which documents make up a cost of the report, where a cost is booked (department and
   account), how one document is split over months: goprofit_cost_lines.
 - Single cost documents (invoices, payslips): goprofit_list_costs.
   Totals for a supplier or a period: goprofit_summarize_costs.
 - Monthly revenue entries: goprofit_list_revenue. Occupancy and consumption data
-  (guests per outlet, rooms sold and available, m², kWh): goprofit_list_occupancy.
+  (guests per outlet, rooms sold and available, m²): goprofit_list_occupancy.
   Payment due dates: goprofit_list_payments.
 
 Outlets: a department report (for example 'Food & Beverage') mixes all its outlets
@@ -680,7 +680,7 @@ def create_server(
         """Get the USALI profit and loss tree: revenue, costs, GOP, EBITDA, net income.
 
         Values are in euro. Revenue and profit are positive, costs are negative. Each node
-        has one value per column: the report year, the comparison year (or budget) and
+        has one value per column: the report year, the comparison year and
         'delta' (report year minus comparison). A report takes 3 to 15 seconds. Results
         are cached for 10 minutes, so changing depth, branch or by_month is fast.
         For KPIs (per guest, per room, labour %), use goprofit_kpis.
@@ -896,22 +896,17 @@ def create_server(
         due_from: date | None = None,
         due_to: date | None = None,
         supplier: Annotated[str | None, Field(description="Part of the supplier name.")] = None,
-        status: Literal["all", "paid", "unpaid"] = "all",
         sort: Literal["due_date", "amount"] = "due_date",
         descending: bool = False,
         limit: Limit = 100,
         offset: Offset = 0,
     ) -> ListResult:
-        """List payment due dates (scadenziario) of cost documents.
+        """List payment due dates (scadenziario) of cost documents, with payment method.
 
-        'paid' is the checkbox in GoProfit. Many users do not use it, so 'unpaid' can
-        include payments that were made.
+        This shows when payments are due. It does not show if a payment was made: the
+        "paid" checkbox of GoProfit is not used.
         """
-        params = _params(
-            DataDa=_iso(due_from),
-            DataA=_iso(due_to),
-            Pagata={"all": None, "paid": "1", "unpaid": "0"}[status],
-        )
+        params = _params(DataDa=_iso(due_from), DataA=_iso(due_to))
         with tool_errors():
             page = await tables.fetch(
                 app(ctx).client,

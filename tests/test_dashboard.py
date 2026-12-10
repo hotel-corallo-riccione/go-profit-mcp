@@ -95,6 +95,17 @@ def test_merge_values_and_changes():
     assert by_section["top_suppliers"]["rows"][0]["pct_of_revenue"]["total"] == 6.2
 
 
+def test_merge_drops_rows_that_are_all_zero():
+    rows = parse_dashboard(
+        "<h4>Costo del Lavoro</h4><table><tr><th></th><th>Marzo 2026</th><th>Totale</th></tr>"
+        "<tr><td>Costo del lavoro interno</td><td>40 %</td><td>40 %</td></tr>"
+        "<tr><td>Costo del lavoro esterno</td><td>0 %</td><td>0.0 %</td></tr></table>",
+        2026,
+    )
+    names = [r["name"] for s in merge(rows) for r in s["rows"]]
+    assert names == ["Costo del lavoro interno"]
+
+
 def test_merge_filters():
     current = parse_dashboard(DASHBOARD_VALUES, 2026)
     sections = merge(current, sections={"kpis"}, by_month=False)

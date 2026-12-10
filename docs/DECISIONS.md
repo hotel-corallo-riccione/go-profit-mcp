@@ -119,6 +119,22 @@ In a test, the model added up one page of the revenue list and found
 false problems ("August revenue is too low"). Now a partial page has a `note`, and the
 revenue list has `summarize=True`, like the cost tools.
 
+## D20. Only the features that the account uses
+
+The tools do not offer GoProfit features that have no data in this account. The AI must
+not answer from empty data (for example "all payments are unpaid"). Checked on real data:
+
+- Payments: the paid checkbox (never set in a full year), bank, installment notes.
+- Suppliers: auto approve, bank, payment type (never set). Default split: about 2% of
+  the suppliers.
+- Comparisons with budgets 1-3 and historic data 1-3: empty for 2024-2026.
+- Consumption data (kWh, m³) and external labour cost: none.
+
+One property only: no support for chains.
+
+If the account starts to use one of these features, add it again (the endpoints are in
+API.md).
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action

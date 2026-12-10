@@ -35,5 +35,8 @@
 - At most 2 requests to GoProfit at the same time. Reads are tried again after a network
   error.
 - Other MCP tools: `goprofit_status`, `goprofit_login`, `goprofit_login_verify`.
+- Removed the features that are not used in GoProfit (paid status of payments,
+  comparisons with budgets and historic data, empty supplier fields), so that the
+  assistant does not answer from empty data.
 - Commands: `serve`, `login`, `status`, `logout`, `keepalive`, `discover`.
 - README: set up for pi, Claude Code and Claude Desktop.

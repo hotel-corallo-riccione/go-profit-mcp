@@ -73,7 +73,7 @@ Parameters added to the data URL:
 | --- | --- |
 | `offset`, `limit` | Paging. |
 | `sort`, `order` | Column name and `asc`/`desc`. Without `sort` the order changes between calls. |
-| `search` | Text in many columns. **Sticky:** the server keeps the last value per table. Send `search=` to clear it. |
+| `search` | Text in many columns. **Sticky:** the server keeps the last value per table and also writes it into the list page (`data-search-text`). Send `search=` to clear it. |
 | `filter` | JSON `{"Column": "text"}`. Substring match. Not sticky. |
 
 Cell values can be HTML. Amounts use the Italian format (`1.234,56 &euro;`). Dates are
@@ -105,8 +105,9 @@ Main columns (GoProfit name → meaning):
 - Occupancy: `MeseText`, `AnnoOccupazione`, `DatoOccupazione`
   ("Department -> Metric<br>n/m"), `ValoreOccupazione`.
 - Payments: `DataMovimento` document date, `DataPagamento` due date, `ImportoPagamento`,
-  `ModalitaPagamento`, `IBAN`, `TipoBanca`, `Pagata` (HTML: checkbox `data-id_riga`,
-  `checked` when paid, and a date input `DataPagata`).
+  `ModalitaPagamento`, `IBAN` (`0` = none), `TipoBanca`, `Pagata` (HTML: checkbox
+  `data-id_riga`, `checked` when paid, and a date input `DataPagata`). The test account
+  does not use `Pagata`, `TipoBanca` and `NotePagamento`.
 
 ## Reports
 
@@ -122,7 +123,7 @@ Main columns (GoProfit name → meaning):
 | `id_report_pivot2_<id>` | Checkbox per department (for Sommario). |
 | `meseda`, `annoda` | First month and year. |
 | `mesida`, `annida` | Number of months, number of years. |
-| `confrontacon` | `0`, `a-1`..`a-3` (years before), `bdg1`..`bdg3` (budgets), `sto1`..`sto3` (historic data). |
+| `confrontacon` | `0`, `a-1`..`a-3` (years before), `bdg1`..`bdg3` (budgets), `sto1`..`sto3` (historic data). Budgets and historic data are empty in the test account (2024-2026). |
 | `mostradeprezzamenti` | `inc`, `esc`, `solo` |
 | `costifissi` | `-1` both, `1` fixed, `0` variable |
 | `tipocosto` | `-1` both, `ac` other costs, `l` labour |

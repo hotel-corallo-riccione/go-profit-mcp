@@ -110,15 +110,37 @@ def test_cost_converter():
     }
 
 
-@pytest.mark.parametrize("paid", [True, False])
-def test_payment_converter(paid):
-    row = tables.PAYMENTS.convert(payment_row(7, paid))
-    assert row["id"] == 7
-    assert row["paid"] is paid
-    assert row["paid_date"] == ("2026-02-22" if paid else None)
-    assert row["due_date"] == "2026-02-20"
-    assert row["amount"] == 5432.1
-    assert row["bank"] is None
+def test_payment_converter():
+    row = tables.PAYMENTS.convert(payment_row(7, paid=True))
+    assert row == {
+        "id": 7,
+        "supplier": "Energia SpA",
+        "vat_id": "01234567890",
+        "document_type": "Fattura",
+        "document_number": "A-1",
+        "document_date": "2026-02-05",
+        "due_date": "2026-02-20",
+        "amount": 5432.1,
+        "payment_method": "domiciliazione bancaria",
+        "iban": "IT00X0000000000000000000000",
+        "notes": None,
+    }  # No paid, bank or installment fields: this account does not use them.
+    assert tables.PAYMENTS.convert({**payment_row(8, paid=False), "IBAN": "0"})["iban"] is None
+
+
+def test_supplier_converter():
+    def supplier(split: str) -> dict:
+        return {"RagioneSociale": "Fornitore Uno", "CodiceEconomico": "01234567890",
+                "TipoCostoText": "Altri Costi", "Ripartizioni": split, "TipoPeriodiDa": "",
+                "Mesi": "None", "ApprovaAutomatico": "No", "TipoBanca": "None",
+                "TipoPagamento": "None", "Azioni": '<a href="?id_fornitori=5">'}  # fmt: skip
+
+    row = tables.SUPPLIERS.convert(supplier(" Ripartito su <b>0</b> conti: <table></table> "))
+    assert row == {"id": 5, "name": "Fornitore Uno", "vat_id": "01234567890",
+                   "cost_type": "Altri Costi", "default_allocation": None,
+                   "period_from": None, "months": None}  # fmt: skip
+    split = "Ripartito su 1 conti: 100.00 % Utenze -> Acqua"
+    assert tables.SUPPLIERS.convert(supplier(split))["default_allocation"] == split
 
 
 def test_occupancy_converter():

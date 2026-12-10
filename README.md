@@ -27,7 +27,7 @@ Some examples:
 - "Which invoices from the Cassetto Fiscale wait for a check?"
 
 The assistant can read: profit and loss reports (by department or by outlet, with
-comparison to other years or to a budget), the GoProfit indicators (for example cost per
+comparison to other years), the GoProfit indicators (for example cost per
 meal, food cost per meal, RevPAR, labour cost), cost documents, revenue, occupancy data,
 suppliers, payment due dates and invoices to check.
 

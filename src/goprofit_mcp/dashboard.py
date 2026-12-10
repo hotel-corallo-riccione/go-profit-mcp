@@ -187,6 +187,13 @@ def merge(
 
     output = []
     for section in result.values():
-        rows = list(section.pop("_rows").values())
-        output.append({**section, "rows": [r for r in rows if "values" in r]})
+        rows = [r for r in section.pop("_rows").values() if "values" in r and not _all_zero(r)]
+        if rows:
+            output.append({**section, "rows": rows})
     return output
+
+
+def _all_zero(row: dict[str, Any]) -> bool:
+    """True for rows of features that are not used (for example external labour cost)."""
+    numbers = [value for field in ("values", "change") for value in (row.get(field) or {}).values()]
+    return all(value == 0 for value in numbers)

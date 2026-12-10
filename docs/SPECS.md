@@ -128,6 +128,8 @@ new email for each tool call.
 - The tree: sum of the leaves per path prefix. `depth` levels from the root or from the
   first node that matches `branch`. Optional per month. Max 400 nodes per result.
 - Columns: years (newest first) and `delta`.
+- `compare_with`: none, previous year, 2 or 3 years before. No budgets and no historic
+  data (not used, see DECISIONS D20).
 - Outlets: department reports take `outlets` (names). They become `id_reparti_<id>`
   fields. The ids come from `get_ReportSelectReparti` (cached).
 - Cache: 10 minutes, 12 reports, per server process. The outlet lists and the KPI
@@ -141,7 +143,8 @@ new email for each tool call.
 - Each row: `values`, `pct_of_revenue`, `change`, `change_pct`, and `description` for
   KPIs (from the KPI catalogue). Columns: `YYYY-MM`, `average`, `weighted_average`,
   `total`, `period` (transposed tables).
-- Rows only on the comparison page are left out. `Giorni Apertura` gets no change.
+- Rows only on the comparison page are left out. `Giorni Apertura` gets no change. Rows
+  that are all zero (features not used, for example external labour cost) are left out.
 - `by_month` default: on for 3 months or less. Off keeps only the summary columns, so a
   full year of the Sommario stays at about 12 KB.
 - Costs are positive here, as on the GoProfit page.
@@ -196,7 +199,7 @@ check fails. It also checks the cost search (one month).
 | `goprofit_list_revenue` | yes | Monthly revenue by department and account. `summarize` for totals. |
 | `goprofit_list_occupancy` | yes | Occupancy and consumption data by month. |
 | `goprofit_list_suppliers` | yes | Suppliers. |
-| `goprofit_list_payments` | yes | Payment due dates. |
+| `goprofit_list_payments` | yes | Payment due dates and payment method. Not the paid status. |
 | `goprofit_list_invoices_to_review` | yes | Cassetto Fiscale invoices to check. |
 
 Errors: `GoProfitError` and HTTP errors become `ToolError`, so the model reads the message.

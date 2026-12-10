@@ -10,7 +10,6 @@ parameter, and after a search we send one more request with an empty search.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -200,32 +199,29 @@ def _occupancy(row: Row) -> Row:
     }
 
 
+def _supplier_allocation(value: Any) -> str | None:
+    """'Ripartito su 0 conti:' means: no default split. Show nothing then."""
+    result = text(value)
+    return None if not result or result.startswith("Ripartito su 0 conti") else result
+
+
+# Not read: the fields that this account does not use (auto approve, bank, payment type
+# of suppliers; paid checkbox, bank, installment notes of payments). See DECISIONS D20.
 def _supplier(row: Row) -> Row:
     return {
         "id": find_id(row.get("Azioni"), "id_fornitori"),
         "name": text(row.get("RagioneSociale")),
         "vat_id": text(row.get("CodiceEconomico")),
         "cost_type": text(row.get("TipoCostoText")),
-        "allocation": text(row.get("Ripartizioni")),
+        "default_allocation": _supplier_allocation(row.get("Ripartizioni")),
         "period_from": text(row.get("TipoPeriodiDa")),
         "months": integer(row.get("Mesi")),
-        "auto_approve": (text(row.get("ApprovaAutomatico")) or "").lower() in ("si", "sì"),
-        "bank": text(row.get("TipoBanca")),
-        "payment_type": text(row.get("TipoPagamento")),
     }
 
 
-_CHECKBOX = re.compile(r"<input[^>]*type=[\"']checkbox[\"'][^>]*>", re.IGNORECASE)
-_DATE_VALUE = re.compile(r"name=[\"']DataPagata[\"'][^>]*value=[\"']([\d-]+)[\"']")
-
-
 def _payment(row: Row) -> Row:
-    paid_html = str(row.get("Pagata") or "")
-    checkbox = _CHECKBOX.search(paid_html)
-    paid = bool(checkbox and re.search(r"\bchecked\b", checkbox.group(0)))
-    paid_date = _DATE_VALUE.search(paid_html)
     return {
-        "id": find_id(paid_html, "data-id_riga"),
+        "id": find_id(row.get("Pagata"), "data-id_riga"),
         "supplier": text(row.get("RagioneSociale")),
         "vat_id": text(row.get("CodiceEconomico")),
         "document_type": _document_type(row.get("DescrizioneTipoDocumento")),
@@ -234,13 +230,14 @@ def _payment(row: Row) -> Row:
         "due_date": date_iso(row.get("DataPagamento")),
         "amount": amount(row.get("ImportoPagamento")),
         "payment_method": text(row.get("ModalitaPagamento")),
-        "iban": text(row.get("IBAN")),
-        "bank": text(row.get("TipoBanca")),
-        "paid": paid,
-        "paid_date": paid_date.group(1) if paid and paid_date else None,
+        "iban": _iban(row.get("IBAN")),
         "notes": _notes(row.get("NoteMovimento")),
-        "installment_notes": _notes(row.get("NotePagamento")),
     }
+
+
+def _iban(value: Any) -> str | None:
+    result = text(value)
+    return None if result in (None, "0") else result
 
 
 def _invoice(row: Row) -> Row:
