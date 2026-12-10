@@ -23,10 +23,11 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `checks.py` | Data status per month (what is entered) and data checks (documents that look wrong). |
 | `allocations.py` | Cost lines (cost search "Dati Raggruppati"): departments, parameters, summary. |
 | `invoices.py` | Invoice import: classic form, e-invoice view, accounts, preview and form fields. |
+| `history.py` | Line history (SQLite): read past documents, similar lines, proposals, review. |
 | `selftest.py` | Read-only check of every endpoint (`goprofit-mcp selftest`). |
 | `discover.py` | Development tool: maps pages, scripts, endpoints, `Azione` values and tables. |
 | `server.py` | MCP server (`MCPServer`, SDK v2). Tools and server instructions. |
-| `cli.py` | `serve`, `login`, `status`, `logout`, `keepalive`, `selftest`, `discover`. |
+| `cli.py` | `serve`, `login`, `status`, `logout`, `keepalive`, `selftest`, `history`, `discover`. |
 
 ## Settings
 
@@ -110,8 +111,40 @@ new email for each tool call.
    - The line amounts are computed like the page JS.
    - Problems (no account, no period length or start) block `confirm`.
    - Lines split in more than one part are not supported: do them in the browser.
-3. With `confirm=True`: POST of all fields in page order. `success: false` → error with
-   the field messages. Then it reads the review list and the cost documents.
+3. `use_proposals=True` applies the history proposals to lines without an account in
+   GoProfit and not in `lines`, and the supplier's usual months if the period has none.
+4. With `confirm=True`: POST of all fields in page order. `success: false` → error with
+   the field messages. Then it reads the review list and the cost documents, and adds
+   the new document to the line history.
+
+## Line history and review
+
+File `<state dir>/history.sqlite` (mode 600, real data). Tables: `documents` (id,
+supplier, date, number, period), `lines` (document, description, department, account,
+percent), `suppliers` (last listing time, document ids).
+
+- Sync of a supplier: the cost list (`RagioneSociale` filter, last 24 months, at most 400
+  documents, exact name) gives the documents and their period. The list is used again
+  for 15 minutes. Then the edit page of each document that is not read yet, newest
+  first. Each document is read one time.
+- `sync(budget)` shares the budget between the suppliers (round robin). Errors of one
+  page do not stop the others.
+- Matching: words in lower case, without stop words and numbers, a short stem (`pile`,
+  `pila` → `pil`). Score: IDF-weighted cosine. Words that no past line has are left
+  out of the query. Same supplier: score × 1.25. Lines with a score of 0.25 or more
+  vote for their department and account (score × percent).
+- Proposal: the account with the most votes, its share, an example line. Confident if
+  the share ≥ 0.75, the best score ≥ 0.45 and the best line shares ≥ 2 words. Without
+  similar lines: the usual account of the supplier, if ≥ 80% of its lines (at least 3
+  documents) use it.
+- Period: the most common length and start offset of the supplier's documents. Used
+  only if GoProfit has no length.
+- `goprofit_review_invoices`: the invoices to review (oldest first), sync with
+  `history_budget` (default 60), one entry per invoice. Status: `ready`, `check` (low
+  confidence, `history_says` differs from GoProfit AI, uncertain period), `needs_choice`.
+  Lines with the same department, account and source are grouped.
+- CLI `goprofit-mcp history [--supplier NAME] [--all] [--months 24] [--budget 2000]`:
+  fill the history before the first review.
 
 ## Requests
 
@@ -225,6 +258,7 @@ check fails. It also checks the cost search (one month).
 | `goprofit_list_payments` | yes | Payment due dates and payment method. Not the paid status. |
 | `goprofit_list_invoices_to_review` | yes | Cassetto Fiscale invoices to check. |
 | `goprofit_invoice_rules` | yes | The user's rules file for the invoice import. |
+| `goprofit_review_invoices` | yes | All invoices to review with proposals from GoProfit AI and the line history. |
 | `goprofit_open_invoice` | yes | One invoice: lines, GoProfit choices, missing data, e-invoice notes. |
 | `goprofit_import_invoice` | no | Only when writes are on. Preview, then import with `confirm=True`. |
 

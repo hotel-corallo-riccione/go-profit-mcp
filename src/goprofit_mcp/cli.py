@@ -1,4 +1,5 @@
-"""Command line: goprofit-mcp serve | login | status | logout | keepalive | selftest | discover."""
+"""Command line: goprofit-mcp serve | login | status | logout | keepalive | selftest | history |
+discover."""
 
 from __future__ import annotations
 
@@ -86,6 +87,43 @@ async def _selftest() -> int:
     return 1 if failed else 0
 
 
+async def _history(suppliers: list[str], months: int, budget: int, every: bool) -> int:
+    from datetime import timedelta
+
+    from . import history, invoices, tables
+    from .history import HistoryStore
+
+    settings = Settings()
+    store = HistoryStore(settings.history_path)
+    since = date.today() - timedelta(days=round(months * 30.5))
+    async with _client() as client:
+        if every:
+            page = await tables.fetch_all(
+                client, tables.COSTS, max_rows=20000, params={"DataDocumentoDa": since.isoformat()}
+            )
+            counts: dict[str, int] = {}
+            for row in page.rows:
+                if row.get("supplier") and "Lavoro" not in (row.get("cost_type") or ""):
+                    counts[row["supplier"]] = counts.get(row["supplier"], 0) + 1
+            suppliers = sorted(counts, key=lambda name: -counts[name])
+            print(f"{len(suppliers)} suppliers, {sum(counts.values())} documents")
+        elif not suppliers:
+            page = await tables.fetch_all(client, tables.INVOICES_TO_REVIEW, max_rows=5000)
+            forms = await asyncio.gather(
+                *(invoices.open_form(client, row["id"]) for row in page.rows if row.get("id")),
+                return_exceptions=True,
+            )
+            suppliers = [f.supplier for f in forms if isinstance(f, invoices.InvoiceForm)]
+        result = await history.sync(client, store, suppliers, since=since, budget=budget)
+    print(f"Suppliers: {result.suppliers}  read now: {result.read}  not read: {result.unread}")
+    for error in result.errors[:10]:
+        print(f"Error: {error}", file=sys.stderr)
+    print(json.dumps(store.counts()))
+    print(f"File: {settings.history_path} (real data, stays on this computer)")
+    store.close()
+    return 1 if result.errors else 0
+
+
 async def _discover(out: Path | None, depth: int, max_pages: int, delay: float) -> int:
     from .discover import discover
 
@@ -118,6 +156,22 @@ def main(argv: list[str] | None = None) -> None:
     keep.add_argument("--interval", type=int, default=600, help="seconds between calls")
 
     commands.add_parser("selftest", help="check that the GoProfit pages still work (read only)")
+
+    hist = commands.add_parser(
+        "history", help="read past invoice lines for the proposals (read only)"
+    )
+    hist.add_argument(
+        "--supplier",
+        action="append",
+        default=[],
+        help="supplier name as in GoProfit (repeat it). Default: suppliers of the invoices "
+        "to review",
+    )
+    hist.add_argument(
+        "--all", action="store_true", help="all suppliers with cost documents (not payroll)"
+    )
+    hist.add_argument("--months", type=int, default=24, help="months back (default 24)")
+    hist.add_argument("--budget", type=int, default=2000, help="most documents to read")
 
     disc = commands.add_parser("discover", help="map the web app (development tool)")
     disc.add_argument("--out", type=Path, help="output folder (default: capture/<time>)")
@@ -152,6 +206,8 @@ def main(argv: list[str] | None = None) -> None:
             code = asyncio.run(_keepalive(args.interval))
         elif args.command == "selftest":
             code = asyncio.run(_selftest())
+        elif args.command == "history":
+            code = asyncio.run(_history(args.supplier, args.months, args.budget, args.all))
         else:
             code = asyncio.run(_discover(args.out, args.depth, args.max_pages, args.delay))
     except GoProfitError as error:

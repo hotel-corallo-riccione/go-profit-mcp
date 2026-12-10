@@ -43,6 +43,11 @@ def form_url(invoice_id: int) -> str:
     )
 
 
+def edit_url(document_id: int) -> str:
+    """Edit page of an existing cost document (same form, `id_movimenti` set)."""
+    return f"{MOVEMENTS}?Azione=form_gestisci_movimenti_passivi_ac&id_movimenti={document_id}"
+
+
 def xml_url(invoice_id: int) -> str:
     return f"{MOVEMENTS}?Azione=xml_modal&id_cassetto_scansionati={invoice_id}"
 
@@ -191,8 +196,11 @@ def _description(block: Tag) -> tuple[str, str | None]:
     return description, detail
 
 
-def parse_form(page: str, invoice_id: int) -> InvoiceForm:
-    """Read the classic import form. Error if the page is not the form."""
+def parse_form(page: str, invoice_id: int, *, existing: bool = False) -> InvoiceForm:
+    """Read the classic import form. Error if the page is not the form.
+
+    existing=True reads the edit page of a saved cost document (for the line history).
+    """
     doc = html.soup(page)
     form = doc.find("form", id=FORM_ID)
     if form is None or form.find("input", attrs={"name": "Azione", "value": SAVE_ACTION}) is None:
@@ -201,7 +209,7 @@ def parse_form(page: str, invoice_id: int) -> InvoiceForm:
             "It can be already imported or deleted. Check goprofit_list_invoices_to_review."
         )
     fields = dict(html.serialize_form(form))
-    if fields.get("id_movimenti") not in ("", "0", None):
+    if not existing and fields.get("id_movimenti") not in ("", "0", None):
         raise GoProfitError(
             f"The form of invoice {invoice_id} edits the existing cost document "
             f"{fields['id_movimenti']}. This tool only imports new invoices."
@@ -502,12 +510,18 @@ async def prepare_import(
     period_start: tuple[int, int] | None = None,
     period_months: int | None = None,
     other_lines: tuple[str, str] | None = None,
+    proposals: dict[int, LineChoice] | None = None,
+    default_months: float | None = None,
+    form: InvoiceForm | None = None,
 ) -> Prepared:
     """Open the form and apply the choices. Sends nothing that changes data.
 
     `other_lines` (department, account) is used for each line that is not in `choices`.
+    `proposals` (by line number) are used for lines without a choice and without an
+    account in GoProfit. `default_months` is used if the period has no length.
     """
-    form = await open_form(client, invoice_id)
+    if form is None:
+        form = await open_form(client, invoice_id)
     fields = dict(form.fields)
     changed_lines: set[int] = set()
     accounts_cache: dict[str, list[Option]] = {}
@@ -523,6 +537,14 @@ async def prepare_import(
             LineChoice(line.number, other_lines[0], other_lines[1])
             for line in form.lines
             if line.number not in seen
+        ]
+    elif proposals:
+        choices = choices + [
+            proposals[line.number]
+            for line in form.lines
+            if line.number not in seen
+            and line.number in proposals
+            and not any(split.account for split in line.splits)
         ]
     for choice in choices:
         line = form.line(choice.line)
@@ -570,6 +592,8 @@ async def prepare_import(
         fields["AnnoDa"] = str(year)
     if period_months is not None:
         fields["ValorePeriodo"] = f"{float(period_months)}"
+    elif default_months and not (amount(fields.get("ValorePeriodo")) or 0) > 0:
+        fields["ValorePeriodo"] = f"{float(default_months)}"
 
     problems: list[str] = []
     if not (amount(fields.get("ValorePeriodo")) or 0) > 0:

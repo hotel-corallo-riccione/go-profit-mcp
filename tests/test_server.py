@@ -32,6 +32,7 @@ DATA_TOOLS = {
     "goprofit_list_invoices_to_review",
     "goprofit_invoice_rules",
     "goprofit_open_invoice",
+    "goprofit_review_invoices",
 }
 
 

@@ -292,6 +292,18 @@ One block per invoice line (`div.fattura_riga_div[data-id_fatture_righe=L]`), ke
 Hidden at the end: `Azione`, `bAC=A`, `id_movimenti=0` (new document), `id_fornitori`,
 `id_buste_pagine`, `id_fatture`, `id_cassetto_scansionati`.
 
+### Edit page of a saved document
+
+`GET /gest/movimenti.php?Azione=form_gestisci_movimenti_passivi_ac&id_movimenti=D` is the
+same form with `id_movimenti=D`. We read it for the line history (GET only, never
+sent). `TipoRipartizione`:
+
+- `S` (per line): each line block has its department and account.
+- `T` (totals): the rows `id_reparti_ripartizione_N`, `id_conti_ripartizione_N`,
+  `Percentuale_ripartizione_N` of the totals tab apply to the whole document. The line
+  blocks can have old values: do not use them. In the cost list, `Ripartizioni` then is
+  "Ripartito su 1 conti: 100.00% 405.74 € Department -> Group -> Account".
+
 After the first real import (agent), the cost search (`vReportData2Slow`) did not show
 the new document for more than 5 minutes. The document itself was correct. Browser
 imports of the same day were in the search. Cause not known yet: check it again later.

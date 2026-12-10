@@ -18,10 +18,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import allocations, checks, invoices, tables
+from . import allocations, checks, history, invoices, tables
 from .client import GoProfitClient, GoProfitError, LoginStatus, parse_json
 from .config import Settings
 from .dashboard import SECTION_KEYS, merge
+from .history import HistoryStore
 from .parse import MONTHS_IT
 from .reports import (
     COMPARE_CODES,
@@ -79,13 +80,17 @@ Glossary (Italian terms that users write):
 Amounts are in euro. In goprofit_report, revenue and profit are positive and costs are
 negative. In goprofit_kpis, costs are positive (as GoProfit shows them).
 
-Invoices (e-invoices from the Cassetto Fiscale): goprofit_list_invoices_to_review lists
-them. goprofit_invoice_rules has the user's rules for departments and accounts: read it
-one time before you process invoices. goprofit_open_invoice shows one invoice: lines,
-the department and account that GoProfit AI filled in, the lines without a choice, and
-the e-invoice notes (orders, delivery notes, delivery place). If writes are on,
-goprofit_import_invoice imports it: first without confirm (preview), show the preview to
-the user, then with confirm=True only after the user agrees. Import one invoice at a time.
+Invoices (e-invoices from the Cassetto Fiscale):
+1. goprofit_invoice_rules: the user's rules (exceptions, for example utility meters and
+   delivery places). Read them one time.
+2. goprofit_review_invoices: all invoices to review in one call, with a proposal for each
+   line (GoProfit AI, or similar past lines from the history) and the period. Do not
+   search the history yourself: the proposals already use it.
+3. Only for lines without a proposal, with low confidence, with `history_says`, or where
+   the rules apply: goprofit_open_invoice (e-invoice notes: delivery place, meters).
+4. Show the user one short table. If writes are on, goprofit_import_invoice with
+   use_proposals=True, `lines` only for your changes: first without confirm, then with
+   confirm=True after the user agrees. One invoice per call.
 
 Login: GoProfit uses a code sent by email. If a tool says that a code is needed, ask
 the user for the code from the GoProfit email, then call goprofit_login_verify.
@@ -109,6 +114,13 @@ Month = Annotated[int, Field(ge=1, le=12, description="Month number, 1 = January
 class AppContext:
     client: GoProfitClient
     reports: Reports
+    history_store: HistoryStore | None = None
+
+    @property
+    def history(self) -> HistoryStore:
+        if self.history_store is None:
+            self.history_store = HistoryStore(self.client.settings.history_path)
+        return self.history_store
 
 
 # ----------------------------------------------------------------------- models
@@ -244,6 +256,16 @@ class InvoiceView(BaseModel):
         "address), notes (orders, delivery notes) and details (document type, reason "
         "(Causale), totals, payment).",
     )
+
+
+class InvoiceReview(BaseModel):
+    invoices: list[dict[str, Any]] = Field(
+        description="One entry per invoice. status: ready (all lines have a confident "
+        "proposal), check (low confidence, or history differs from GoProfit AI: see "
+        "`history_says`), needs_choice (a line or the period has no proposal)."
+    )
+    total_to_review: int
+    history: dict[str, Any] = Field(description="Line history: what was read now and in total.")
 
 
 class InvoiceRules(BaseModel):
@@ -406,6 +428,19 @@ def summarize_costs(rows: list[dict[str, Any]]) -> CostSummary:
     )
 
 
+async def _remember(
+    context: AppContext, documents: list[dict[str, Any]], supplier: str | None
+) -> None:
+    """Add an imported document to the line history. Errors only go to the log."""
+    for row in documents:
+        try:
+            context.history.add_document(row, supplier or row.get("supplier") or "")
+            lines = await history.read_document(context.client, row["id"])
+            context.history.save_lines(row["id"], lines)
+        except Exception as error:  # The import worked: do not fail the tool.
+            log.warning("Cannot add document %s to the history: %s", row.get("id"), error)
+
+
 async def keep_alive_loop(client: GoProfitClient, interval: float) -> None:
     """Reset the GoProfit idle timer at each interval. Never starts a login."""
     while True:
@@ -437,11 +472,14 @@ def create_server(
         client = client_factory() if client_factory else GoProfitClient(Settings())
         interval = client.settings.keepalive_interval
         task = asyncio.create_task(keep_alive_loop(client, interval)) if interval > 0 else None
+        context = AppContext(client=client, reports=Reports(client))
         try:
-            yield AppContext(client=client, reports=Reports(client))
+            yield context
         finally:
             if task:
                 task.cancel()
+            if context.history_store:
+                context.history_store.close()
             await client.aclose()
 
     mcp = MCPServer("GoProfit", instructions=INSTRUCTIONS, lifespan=lifespan)
@@ -1030,6 +1068,64 @@ def create_server(
             raise ToolError(f"Cannot read the rules file {path}: {error}") from error
         return InvoiceRules(path=str(path), exists=True, rules=rules)
 
+    @mcp.tool(title="GoProfit review invoices", annotations=READ_ONLY)
+    async def goprofit_review_invoices(
+        ctx: Context[AppContext],
+        limit: Annotated[int, Field(ge=1, le=60, description="Invoices, oldest first.")] = 30,
+        history_budget: Annotated[
+            int,
+            Field(
+                ge=0,
+                le=300,
+                description="Past documents to read now for the line history. "
+                "The history is kept: later calls read only new documents.",
+            ),
+        ] = 60,
+    ) -> InvoiceReview:
+        """All invoices to review, each line with a proposed department and account.
+
+        Sources: GoProfit AI (filled in by GoProfit), history (similar lines of past
+        documents, with an example and the share), supplier (usual account of the
+        supplier). The period comes from GoProfit or from the supplier history.
+        Changes nothing.
+        """
+        context = app(ctx)
+        client = context.client
+        with tool_errors():
+            page = await tables.fetch_all(
+                client, tables.INVOICES_TO_REVIEW, max_rows=MAX_SUMMARY_ROWS, descending=False
+            )
+            rows = page.rows[:limit]
+            forms = await asyncio.gather(
+                *(invoices.open_form(client, row["id"]) for row in rows if row.get("id")),
+                return_exceptions=True,
+            )
+            opened = [f for f in forms if isinstance(f, invoices.InvoiceForm)]
+            store = context.history
+            synced = await history.sync(
+                client,
+                store,
+                [f.supplier for f in opened if f.supplier],
+                since=today() - timedelta(days=730),
+                budget=history_budget,
+            )
+            matcher = history.Matcher(store.all_lines())
+        result = []
+        for row, form in zip([r for r in rows if r.get("id")], forms, strict=True):
+            if isinstance(form, BaseException):
+                result.append(
+                    {"invoice_id": row["id"], "status": "error", "error": str(form)[:200]}
+                )
+                continue
+            result.append(history.review_form(form, matcher, store).summary)
+        info: dict[str, Any] = {**store.counts(), "read_now": synced.read}
+        if synced.unread:
+            info["not_read_yet"] = synced.unread
+            info["note"] = "Some past documents are not read yet. A later call reads more."
+        if synced.errors:
+            info["errors"] = synced.errors[:5]
+        return InvoiceReview(invoices=result, total_to_review=page.total, history=info)
+
     @mcp.tool(title="GoProfit open invoice", annotations=READ_ONLY)
     async def goprofit_open_invoice(
         ctx: Context[AppContext],
@@ -1111,6 +1207,14 @@ def create_server(
                 int | None,
                 Field(ge=1, le=120, description="Number of months. Default: GoProfit's value."),
             ] = None,
+            use_proposals: Annotated[
+                bool,
+                Field(
+                    description="Use the proposals of goprofit_review_invoices (history) "
+                    "for lines without an account in GoProfit and not in `lines`, and the "
+                    "supplier's usual number of months if the period has none."
+                ),
+            ] = False,
             confirm: Annotated[
                 bool,
                 Field(
@@ -1131,7 +1235,14 @@ def create_server(
             if period_start:
                 year, month = period_start.split("-")
                 start = (int(year), int(month))
+            context = app(ctx)
             with tool_errors():
+                form = await invoices.open_form(client, invoice_id)
+                proposals, default_months = None, None
+                if use_proposals:
+                    store = context.history
+                    review = history.review_form(form, history.Matcher(store.all_lines()), store)
+                    proposals, default_months = review.proposals, review.default_months
                 prepared = await invoices.prepare_import(
                     client,
                     invoice_id,
@@ -1139,6 +1250,9 @@ def create_server(
                     start,
                     period_months,
                     (other_lines.department, other_lines.account) if other_lines else None,
+                    proposals=proposals,
+                    default_months=default_months,
+                    form=form,
                 )
             form = prepared.form
             result = ImportResult(
@@ -1190,6 +1304,7 @@ def create_server(
                 if row.get("document_number") == number
                 and (row.get("invoice_file_id") in (invoice_id, None))
             ]
+            await _remember(context, documents, form.supplier)
             return result.model_copy(
                 update={
                     "status": "imported",

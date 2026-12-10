@@ -47,4 +47,10 @@
     a preview, then the import with `confirm=True`. Only when writes are on.
   - `goprofit_invoice_rules`: your rules for departments and accounts (`rules.md`).
   - Audit log of the writes in `audit.jsonl`.
+  - `goprofit_review_invoices`: all invoices to review in one call. Each line has a
+    proposed department and account (from GoProfit AI or from similar past lines) with
+    the reason, and the period. Lines with the same booking are grouped.
+  - Line history: the server keeps a copy of past invoice lines on this computer to
+    find similar products. New command `history` fills it.
+  - `goprofit_import_invoice` can use these proposals (`use_proposals`).
 - README: set up for pi, Claude Code and Claude Desktop.

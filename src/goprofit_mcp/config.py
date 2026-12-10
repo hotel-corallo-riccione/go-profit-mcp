@@ -70,6 +70,11 @@ class Settings(BaseSettings):
         return self.rules_file or self.state_dir / "rules.md"
 
     @property
+    def history_path(self) -> Path:
+        """SQLite copy of past invoice lines (real data, stays on this computer)."""
+        return self.state_dir / "history.sqlite"
+
+    @property
     def audit_path(self) -> Path:
         """JSON lines: one entry for each write sent to GoProfit."""
         return self.state_dir / "audit.jsonl"

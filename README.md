@@ -152,10 +152,18 @@ assistant. Do this only when you need it.
 When changes are on, the assistant can import the invoices from the Cassetto Fiscale, in
 the same way as "Inserimento Classico" in GoProfit:
 
-1. The assistant opens an invoice and chooses the department and the account of each
-   line. It can read the e-invoice to find the delivery place.
-2. It shows you a preview. Nothing is saved yet.
-3. When you agree, it saves the invoice in GoProfit and shows the new cost document.
+1. The assistant gets all invoices to check in one step. For each line it gets a
+   proposal: the choice of GoProfit, or how you booked similar products before.
+2. It checks only the lines without a good proposal. It can read the e-invoice to find
+   the delivery place.
+3. It shows you a short table. Nothing is saved yet.
+4. When you agree, it saves the invoices in GoProfit and shows the new cost documents.
+
+To make good proposals, the tool keeps a copy of your past invoice lines (only on this
+computer, in `~/.local/state/goprofit-mcp/history.sqlite`). It finds similar products,
+for example new batteries are booked like the batteries before. It fills this copy a
+little at each review. To fill it at one time (this can take some minutes), run
+`uv run goprofit-mcp history`.
 
 Write your rules in `~/.local/state/goprofit-mcp/rules.md`, for example "Fish from
 supplier X goes to the restaurant, account Pesce". The assistant reads this file before
@@ -169,6 +177,7 @@ it starts. Every saved change is written to `~/.local/state/goprofit-mcp/audit.j
 | `uv run goprofit-mcp status` | Show if you are logged in and the time left. |
 | `uv run goprofit-mcp logout` | Delete the saved login. |
 | `uv run goprofit-mcp keepalive` | Keep the login active. Runs until you stop it. |
+| `uv run goprofit-mcp history` | Copy your past invoice lines for better proposals (read only). |
 | `uv run goprofit-mcp selftest` | Check that the tool still works with GoProfit. Use it after a GoProfit update. |
 | `uv run goprofit-mcp serve` | Start the tool for the AI assistant. |
 
@@ -176,4 +185,6 @@ it starts. Every saved change is written to `~/.local/state/goprofit-mcp/audit.j
 
 - The tool keeps the login (not the password) in `~/.local/state/goprofit-mcp/session.json`.
   Only your user can read it.
+- The copy of your invoice lines (`history.sqlite`) and the log of the changes
+  (`audit.jsonl`) are in the same folder. Only your user can read them.
 - The tool sends your data only to GoProfit and to the AI assistant that you use.

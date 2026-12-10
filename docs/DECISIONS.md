@@ -160,6 +160,26 @@ The rules (which supplier or product goes to which department and account) are i
 of the user (`rules.md`, outside git: it has real supplier names). The model reads it with
 `goprofit_invoice_rules`.
 
+## D24. Line history on this computer
+
+The first import showed the cost: the model read more than a hundred documents to find
+how batteries were booked. GoProfit has no search by line text, and GoProfit AI knows only the same
+product text. So the server keeps a copy of past lines (SQLite in the state folder,
+outside git) and finds similar text itself. The model gets a proposal with a reason, not
+the raw documents.
+
+The copy is filled one supplier at a time, when its invoices are reviewed, with a
+budget per call (MCP host timeout). The CLI fills it for many suppliers at one time.
+Changes to old documents after they were read are not seen. This is acceptable: the
+history is for proposals, not for reports.
+
+## D25. Simple matching, strict confidence
+
+IDF-weighted word matching is enough for product titles, has no dependencies and is
+easy to explain ("like 'Pile AAA confezione 40', 80% of 8 similar lines"). One shared word
+("Rimborso") is not enough for a confident proposal. Tuned on real lines: a new battery
+invoice gets the account that the user chose, without its own import in the history.
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action
