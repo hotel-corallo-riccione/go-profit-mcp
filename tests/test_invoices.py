@@ -228,7 +228,12 @@ async def test_invoice_rules(server_for, settings):
         settings.state_dir.mkdir(parents=True, exist_ok=True)
         (settings.state_dir / "rules.md").write_text("Pesce -> Ristorante", "utf-8")
         found = (await client.call_tool("goprofit_invoice_rules", {})).structured_content
-    assert found == {"path": missing["path"], "exists": True, "rules": "Pesce -> Ristorante"}
+    assert found == {
+        "path": missing["path"],
+        "exists": True,
+        "rules": "Pesce -> Ristorante",
+        "exact_rules": [],
+    }
 
 
 @pytest.mark.anyio

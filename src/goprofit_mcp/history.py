@@ -545,16 +545,29 @@ def period_start_for(document_date: str | None, offset: int | None) -> str | Non
 @dataclass
 class Review:
     summary: dict[str, Any]
-    proposals: dict[int, invoices.LineChoice]
+    proposals: dict[int, invoices.LineChoice]  # for lines without an account in GoProfit
     default_months: float | None
+    rule_choices: dict[int, invoices.LineChoice] = field(default_factory=dict)  # all lines
 
 
-def review_form(form: invoices.InvoiceForm, matcher: Matcher, store: HistoryStore) -> Review:
-    """Proposal for each line and for the period, with the reason. Sends nothing."""
+def review_form(
+    form: invoices.InvoiceForm,
+    matcher: Matcher,
+    store: HistoryStore,
+    rule_match: Any = None,
+) -> Review:
+    """Proposal for each line and for the period, with the reason. Sends nothing.
+
+    `rule_match` (rules.RuleMatch): a rule of rules.toml sets all lines.
+    """
     supplier = form.supplier
     lines: list[dict[str, Any]] = []
     proposals: dict[int, invoices.LineChoice] = {}
+    rule_choices: dict[int, invoices.LineChoice] = {}
+    rule = rule_match.rule if rule_match else None
     status = "ready"
+    if rule_match and rule_match.note:
+        status = "check"
     for line in form.lines:
         split = line.splits[0] if line.splits else None
         item: dict[str, Any] = {
@@ -562,6 +575,18 @@ def review_form(form: invoices.InvoiceForm, matcher: Matcher, store: HistoryStor
             "description": line.description[:70],
             "net_amount": line.net_amount,
         }
+        if rule is not None:
+            item |= {
+                "department": rule.department,
+                "account": rule.account,
+                "source": "rule",
+                "why": rule.name,
+            }
+            rule_choices[line.number] = invoices.LineChoice(
+                line.number, rule.department, rule.account
+            )
+            lines.append(item)
+            continue
         proposal = matcher.propose(line.description, supplier)
         if split and split.account and split.department:
             item |= {
@@ -627,10 +652,17 @@ def review_form(form: invoices.InvoiceForm, matcher: Matcher, store: HistoryStor
         "period": summary_period,
         "lines": group_lines(lines),
     }
-    return Review(summary=summary, proposals=proposals, default_months=default_months)
+    if rule_match and rule_match.note:
+        summary["rule_note"] = rule_match.note
+    return Review(
+        summary=summary,
+        proposals=proposals,
+        default_months=default_months,
+        rule_choices=rule_choices,
+    )
 
 
-GROUP_KEYS = ("department", "account", "source", "confident", "history_says")
+GROUP_KEYS = ("department", "account", "source", "confident", "history_says", "why")
 
 
 def _line_numbers(numbers: list[int]) -> str:

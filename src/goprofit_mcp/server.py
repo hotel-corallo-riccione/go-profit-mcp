@@ -18,7 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import allocations, checks, history, invoices, tables
+from . import allocations, checks, history, invoices, rules, tables
 from .client import GoProfitClient, GoProfitError, LoginStatus, parse_json
 from .config import Settings
 from .dashboard import SECTION_KEYS, merge
@@ -81,8 +81,9 @@ Amounts are in euro. In goprofit_report, revenue and profit are positive and cos
 negative. In goprofit_kpis, costs are positive (as GoProfit shows them).
 
 Invoices (e-invoices from the Cassetto Fiscale):
-1. goprofit_invoice_rules: the user's rules (exceptions, for example utility meters and
-   delivery places). Read them one time.
+1. goprofit_invoice_rules: the user's rules (exceptions, for example delivery places).
+   Read them one time. Exact rules (rules.toml, for example meter numbers) are applied
+   by the server: lines with source "rule" are correct, do not check them.
 2. goprofit_review_invoices: all invoices to review in one call, with a proposal for each
    line (GoProfit AI, or similar past lines from the history) and the period. Do not
    search the history yourself: the proposals already use it.
@@ -272,6 +273,11 @@ class InvoiceRules(BaseModel):
     path: str
     exists: bool
     rules: str | None
+    exact_rules: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Rules of rules.toml. The server applies them in the review: do not "
+        "apply them again.",
+    )
 
 
 class LineChoiceInput(BaseModel):
@@ -426,6 +432,10 @@ def summarize_costs(rows: list[dict[str, Any]]) -> CostSummary:
         by_cost_type=dict(types),
         top_suppliers=[{"supplier": name, **values} for name, values in top],
     )
+
+
+async def _no_rule() -> rules.RuleMatch:
+    return rules.RuleMatch(None)
 
 
 async def _remember(
@@ -1059,14 +1069,17 @@ def create_server(
         Read them one time before you process invoices. If there is no file, ask the user
         how to book the lines.
         """
-        path = app(ctx).client.settings.rules_path
+        settings = app(ctx).client.settings
+        path = settings.rules_path
+        with tool_errors():
+            exact = rules.describe(rules.load_rules(settings.auto_rules_path))
         try:
-            rules = path.read_text("utf-8")
+            text = path.read_text("utf-8")
         except FileNotFoundError:
-            return InvoiceRules(path=str(path), exists=False, rules=None)
+            return InvoiceRules(path=str(path), exists=False, rules=None, exact_rules=exact)
         except OSError as error:
             raise ToolError(f"Cannot read the rules file {path}: {error}") from error
-        return InvoiceRules(path=str(path), exists=True, rules=rules)
+        return InvoiceRules(path=str(path), exists=True, rules=text, exact_rules=exact)
 
     @mcp.tool(title="GoProfit review invoices", annotations=READ_ONLY)
     async def goprofit_review_invoices(
@@ -1084,7 +1097,8 @@ def create_server(
     ) -> InvoiceReview:
         """All invoices to review, each line with a proposed department and account.
 
-        Sources: GoProfit AI (filled in by GoProfit), history (similar lines of past
+        Sources: rule (an exact rule of the user, for example a meter number: always
+        correct), GoProfit AI (filled in by GoProfit), history (similar lines of past
         documents, with an example and the share), supplier (usual account of the
         supplier). The period comes from GoProfit or from the supplier history.
         Changes nothing.
@@ -1110,14 +1124,23 @@ def create_server(
                 budget=history_budget,
             )
             matcher = history.Matcher(store.all_lines())
+            auto_rules = rules.load_rules(client.settings.auto_rules_path)
+            matches = await asyncio.gather(
+                *(
+                    rules.match_invoice(client, auto_rules, form)
+                    if isinstance(form, invoices.InvoiceForm)
+                    else _no_rule()
+                    for form in forms
+                )
+            )
         result = []
-        for row, form in zip([r for r in rows if r.get("id")], forms, strict=True):
+        for row, form, match in zip([r for r in rows if r.get("id")], forms, matches, strict=True):
             if isinstance(form, BaseException):
                 result.append(
                     {"invoice_id": row["id"], "status": "error", "error": str(form)[:200]}
                 )
                 continue
-            result.append(history.review_form(form, matcher, store).summary)
+            result.append(history.review_form(form, matcher, store, match).summary)
         info: dict[str, Any] = {**store.counts(), "read_now": synced.read}
         if synced.unread:
             info["not_read_yet"] = synced.unread
@@ -1210,9 +1233,10 @@ def create_server(
             use_proposals: Annotated[
                 bool,
                 Field(
-                    description="Use the proposals of goprofit_review_invoices (history) "
-                    "for lines without an account in GoProfit and not in `lines`, and the "
-                    "supplier's usual number of months if the period has none."
+                    description="Use the proposals of goprofit_review_invoices: rules for all "
+                    "lines, history for lines without an account in GoProfit; never for "
+                    "lines in `lines`. Also the supplier's usual number of months if the "
+                    "period has none."
                 ),
             ] = False,
             confirm: Annotated[
@@ -1241,8 +1265,20 @@ def create_server(
                 proposals, default_months = None, None
                 if use_proposals:
                     store = context.history
-                    review = history.review_form(form, history.Matcher(store.all_lines()), store)
+                    match = await rules.match_invoice(
+                        client, rules.load_rules(client.settings.auto_rules_path), form
+                    )
+                    review = history.review_form(
+                        form, history.Matcher(store.all_lines()), store, match
+                    )
                     proposals, default_months = review.proposals, review.default_months
+                    given = {choice.line for choice in choices}
+                    if other_lines is None:
+                        choices += [
+                            choice
+                            for number, choice in review.rule_choices.items()
+                            if number not in given
+                        ]
                 prepared = await invoices.prepare_import(
                     client,
                     invoice_id,

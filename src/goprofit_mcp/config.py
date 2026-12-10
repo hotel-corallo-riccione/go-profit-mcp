@@ -70,6 +70,11 @@ class Settings(BaseSettings):
         return self.rules_file or self.state_dir / "rules.md"
 
     @property
+    def auto_rules_path(self) -> Path:
+        """Exact rules that the server applies (TOML), next to the rules file."""
+        return self.rules_path.with_suffix(".toml")
+
+    @property
     def history_path(self) -> Path:
         """SQLite copy of past invoice lines (real data, stays on this computer)."""
         return self.state_dir / "history.sqlite"

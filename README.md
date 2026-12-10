@@ -165,7 +165,12 @@ for example new batteries are booked like the batteries before. It fills this co
 little at each review. To fill it at one time (this can take some minutes), run
 `uv run goprofit-mcp history`.
 
-Write your rules in `~/.local/state/goprofit-mcp/rules.md`, for example "Fish from
+Some rules are exact, for example "the gas bill of meter ...123 goes to account Gas
+Sede 1". Put these in `~/.local/state/goprofit-mcp/rules.toml`. The tool then applies
+them by itself, and the assistant does not have to check these invoices. Ask the
+assistant to write the rule for you.
+
+Write your other rules in `~/.local/state/goprofit-mcp/rules.md`, for example "Fish from
 supplier X goes to the restaurant, account Pesce". The assistant reads this file before
 it starts. Every saved change is written to `~/.local/state/goprofit-mcp/audit.jsonl`.
 

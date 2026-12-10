@@ -24,6 +24,7 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `allocations.py` | Cost lines (cost search "Dati Raggruppati"): departments, parameters, summary. |
 | `invoices.py` | Invoice import: classic form, e-invoice view, accounts, preview and form fields. |
 | `history.py` | Line history (SQLite): read past documents, similar lines, proposals, review. |
+| `rules.py` | Exact rules (`rules.toml`): supplier and e-invoice text → department and account. |
 | `selftest.py` | Read-only check of every endpoint (`goprofit-mcp selftest`). |
 | `discover.py` | Development tool: maps pages, scripts, endpoints, `Azione` values and tables. |
 | `server.py` | MCP server (`MCPServer`, SDK v2). Tools and server instructions. |
@@ -143,6 +144,12 @@ percent), `suppliers` (last listing time, document ids).
   `history_budget` (default 60), one entry per invoice. Status: `ready`, `check` (low
   confidence, `history_says` differs from GoProfit AI, uncertain period), `needs_choice`.
   Lines with the same department, account and source are grouped.
+- Exact rules: `<rules file>.toml` (default `<state dir>/rules.toml`). Each `[[rule]]`
+  has `name`, `supplier` (part of the name), `text` (regex, no case, in the plain text of
+  the e-invoice view), `department`, `account`. The review reads the e-invoice only for
+  invoices of a supplier with a `text` rule. A matching rule sets all lines (source
+  `rule`), also lines of GoProfit AI. `lines` of the import still win. Rules with
+  different accounts that all match: no rule, status `check` or worse, `rule_note`.
 - CLI `goprofit-mcp history [--supplier NAME] [--all] [--months 24] [--budget 2000]`:
   fill the history before the first review.
 

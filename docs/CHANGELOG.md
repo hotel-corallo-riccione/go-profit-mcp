@@ -53,4 +53,6 @@
   - Line history: the server keeps a copy of past invoice lines on this computer to
     find similar products. New command `history` fills it.
   - `goprofit_import_invoice` can use these proposals (`use_proposals`).
+  - Exact rules (`rules.toml`): for example the meter number of a utility bill gives the
+    account. The server applies them by itself.
 - README: set up for pi, Claude Code and Claude Desktop.

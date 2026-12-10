@@ -180,6 +180,15 @@ easy to explain ("like 'Pile AAA confezione 40', 80% of 8 similar lines"). One s
 ("Rimborso") is not enough for a confident proposal. Tuned on real lines: a new battery
 invoice gets the account that the user chose, without its own import in the history.
 
+## D26. Exact rules in the server
+
+Some bookings follow a fixed key in the e-invoice, for example the meter number
+(POD/PDR) of utility bills: one account per meter. The model does not need to think
+about them, and the history cannot learn them (all meters have the same line texts).
+`rules.toml` holds these rules; the server applies them in the review and the import.
+Free text rules stay in `rules.md` for the model. Checked on one year of utility
+invoices before the first use.
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action
