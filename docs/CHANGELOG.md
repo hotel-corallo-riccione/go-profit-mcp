@@ -39,4 +39,12 @@
   comparisons with budgets and historic data, empty supplier fields), so that the
   assistant does not answer from empty data.
 - Commands: `serve`, `login`, `status`, `logout`, `keepalive`, `discover`.
+- Invoice import (first write):
+  - `goprofit_open_invoice`: one invoice to review with its lines, the department and
+    account that GoProfit chose, what is missing, and the e-invoice notes (orders,
+    delivery notes, delivery address).
+  - `goprofit_import_invoice`: imports the invoice with the classic GoProfit form. First
+    a preview, then the import with `confirm=True`. Only when writes are on.
+  - `goprofit_invoice_rules`: your rules for departments and accounts (`rules.md`).
+  - Audit log of the writes in `audit.jsonl`.
 - README: set up for pi, Claude Code and Claude Desktop.

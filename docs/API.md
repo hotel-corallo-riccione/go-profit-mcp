@@ -239,6 +239,67 @@ dashboard.
 
 `Azione=ricerca_movimenti_attivi` (with `Conto`) is the same for revenue. Not used yet.
 
+## Invoice import (Cassetto Fiscale)
+
+The user flow: review list → "Procedi" → quick form (Inserimento Rapido) or classic form
+→ CONFERMA. We use only the classic form. Opening a form changes nothing (the user
+checked it): the invoice stays in the list until CONFERMA.
+
+### Pages
+
+| Step | Request | Reply |
+| --- | --- | --- |
+| Quick form (not used) | `GET /gest/movimenti.php?Azione=verifica_import_ai&id_cassetto_scansionati=N` | HTML. Its link "Procedi a Inserimento Classico" is the next row. |
+| Classic form | `GET /gest/movimenti.php?Azione=check_aggiungi_movimenti_passivi_xml_cassetto&id_cassetto_scansionati=N` | 302 to `form_gestisci_movimenti_passivi_ac&id_fatture=F&id_fornitori=S&id_cassetto_scansionati=N`. HTML, about 150 KB. |
+| E-invoice view | `GET /gest/movimenti.php?Azione=xml_modal&id_cassetto_scansionati=N` | JSON `{"success", "sRet": <url-encoded HTML>, "sTitle": <file name>}`. Standard FatturaPA style sheet: tables `tbFoglio`. |
+| Accounts of a department | `POST /gest/funzionitrasversali.php` (URL-encoded) `Azione=getSelectConti`, `id_reparti`, `CostoRicavo=C`, `bac=A`, `id_strutture`, `name`, `id`, `chiave`, `id_fatture_righe`, `id_conti_filter` (empty = all), `id_fornitori` | JSON `SelectConti` (HTML select), `id_conti_preset`, `CostiFissi`, `RipartisciSuChiusura`. Account ids are per department. |
+| Account flags | `GET /gest/funzionitrasversali.php?Azione=getAttConto&id_conti=A&id_fatture_righe=L` | JSON `aConto`: `CostiFissi`, `RipartisciSuChiusura`, names, USALI text. |
+| Departments (AI or all) | `POST funzionitrasversali.php Azione=getSelectRepartiMovimenti`, `SceltaAI=ai|man`, ... | Not used: the form has all departments in `id_reparti_ripartizione_0`. |
+| Save | `POST /gest/movimenti.php` (multipart), `Azione=salvaform_gestisci_movimenti_passivi_ac` | `{"success": true, "url_location": <review list>}` or `{"success": false, "fields": {...}}`. |
+
+The page also calls `attiva_disattiva_chiusura` (shows the closing period switch) and
+`renewsessione`. They are not necessary.
+
+### Form `#formaddmovatt`
+
+Document: `DataDocumento` (`YYYY-MM-DD`), `NumeroDocumento`, `Prezzo` (net),
+`ImpostaImportoDocumento` (VAT), `TotaleImportoPagamento`, `NoteMovimento` (often
+`Array`, a GoProfit bug; the browser sends it so).
+
+Payments: `TipoPagamentoModalita` (`C` = custom due dates), rows `DataPagamento_i`,
+`ImportoPagamento_i`, `NotePagamento_i`, `ModalitaPagamento_i` (`MP05`, `MP12`, ...),
+`IBAN_i`. Prefilled from the XML.
+
+Period: `TipoPeriodo` (`M`, `Y`, `D`), `MetaDa` (`1` start, `15` middle), `MeseDa`,
+`AnnoDa`, `ValorePeriodo` (number of months, for example `1.0`; **empty** when GoProfit
+has no history for the supplier), `CostiFissi=-1` and `RipartisciSuChiusura=-1` (per
+line), `DividiPer`, `TipoRipartizione` (`S` per line, `T` totals).
+
+One block per invoice line (`div.fattura_riga_div[data-id_fatture_righe=L]`), key
+`K = L_0`:
+
+| Field | Value |
+| --- | --- |
+| `Totale_L` | Line net amount. |
+| `s_AI_K` | `ai` or `man`. Data attributes: `data-id_conti_filter`, `data-id_reparti_filter` (AI suggestions). |
+| `s_id_strutture_ripartizione_K` | Property id. |
+| `s_id_reparti_ripartizione_K`, `s_id_conti_ripartizione_K` | Department and account. `0` = no choice (the account select then has a disabled selected option and the browser does not send it). |
+| `s_UsaPercentuale_ripartizione_K`, `s_Percentuale_ripartizione_K` | `1`, `100.00`. |
+| `s_Valore_ripartizione_K` | Empty in the page. The page JS sets it: line total × percent, rounded to cents, as a JS number (`12.5`). |
+| `s_TipoPeriodo_K` ... `s_ValorePeriodo_K` | Period of the line. `0` = the document period. |
+| `s_CostiFissi_K`, `s_RipartisciSuChiusura_K` | AI lines: from the form. After an account change: from `getAttConto`. |
+
+Hidden at the end: `Azione`, `bAC=A`, `id_movimenti=0` (new document), `id_fornitori`,
+`id_buste_pagine`, `id_fatture`, `id_cassetto_scansionati`.
+
+After the first real import (agent), the cost search (`vReportData2Slow`) did not show
+the new document for more than 5 minutes. The document itself was correct. Browser
+imports of the same day were in the search. Cause not known yet: check it again later.
+
+Checked on one real import: the fields that we read from the page (like `new
+FormData(form)`) plus the JS values above are equal to the browser POST, in the same
+order.
+
 ## Other endpoints (not used yet)
 
 - `/gest/funzionitrasversali.php` (POST `Azione=...`): form helpers, for example

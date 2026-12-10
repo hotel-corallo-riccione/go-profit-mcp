@@ -22,6 +22,7 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `dashboard.py` | KPI dashboard tables of a report page: parse, number formats, merge values and changes. |
 | `checks.py` | Data status per month (what is entered) and data checks (documents that look wrong). |
 | `allocations.py` | Cost lines (cost search "Dati Raggruppati"): departments, parameters, summary. |
+| `invoices.py` | Invoice import: classic form, e-invoice view, accounts, preview and form fields. |
 | `selftest.py` | Read-only check of every endpoint (`goprofit-mcp selftest`). |
 | `discover.py` | Development tool: maps pages, scripts, endpoints, `Azione` values and tables. |
 | `server.py` | MCP server (`MCPServer`, SDK v2). Tools and server instructions. |
@@ -35,7 +36,8 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `GOPROFIT_PASSWORD` | none | Login password. Never written to the state file. |
 | `GOPROFIT_BASE_URL` | `https://goprofit.cloud` | App URL. |
 | `GOPROFIT_STATE_DIR` | `$XDG_STATE_HOME/goprofit-mcp` | Session file folder. |
-| `GOPROFIT_ALLOW_WRITE` | `false` | Allow requests marked `write=True`. |
+| `GOPROFIT_ALLOW_WRITE` | `false` | Allow requests marked `write=True`, and show the write tools. |
+| `GOPROFIT_RULES_FILE` | `<state dir>/rules.md` | The user's rules for the invoice import. |
 | `GOPROFIT_TIMEOUT` | `30` | HTTP timeout in seconds. |
 | `GOPROFIT_CODE_RESEND_AFTER` | `600` | Seconds before a new email code can be requested. |
 | `GOPROFIT_KEEPALIVE_INTERVAL` | `600` | Seconds between keepalive calls in `serve`. `0` = off. |
@@ -86,9 +88,30 @@ new email for each tool call.
 - Every client call that can change data must use `write=True`.
 - `write=True` with `GOPROFIT_ALLOW_WRITE=false` raises `WriteNotAllowed` before any
   network request.
-- Phase 2 plan: register write tools only when writes are on. Each write tool has
-  `confirm: bool = False`. Without `confirm`, the tool returns a preview and changes
-  nothing.
+- Write tools exist only when writes are on (setting read when the server starts).
+- Each write tool has `confirm: bool = False`. Without `confirm`, the tool returns a
+  preview and sends no write. With `confirm=True`, it sends one time, then reads the
+  result back.
+- Each write that is tried goes to the audit log `<state dir>/audit.jsonl` (mode 600):
+  time, tool, invoice, changed fields, GoProfit reply or error. No password, no cookies.
+
+## Invoice import
+
+1. `goprofit_open_invoice` opens the classic form (GET, changes nothing) and the e-invoice
+   view. It shows the lines with the department and account of GoProfit, and what is
+   missing (lines without an account, period without a length).
+2. `goprofit_import_invoice` opens the form again, applies `lines` (line number,
+   department, account), `other_lines`, `period_start` and `period_months`:
+   - Names match without case. An account can be `Group -> Account` or only the account
+     if it is unique in the department. Unknown names: error with the choices.
+   - Accounts of a department come from `getSelectConti`. If the account changes, the
+     flags come from `getAttConto` (as in the browser). `s_AI` stays `ai` only if the
+     account is an AI suggestion of the line.
+   - The line amounts are computed like the page JS.
+   - Problems (no account, no period length or start) block `confirm`.
+   - Lines split in more than one part are not supported: do them in the browser.
+3. With `confirm=True`: POST of all fields in page order. `success: false` → error with
+   the field messages. Then it reads the review list and the cost documents.
 
 ## Requests
 
@@ -201,6 +224,9 @@ check fails. It also checks the cost search (one month).
 | `goprofit_list_suppliers` | yes | Suppliers. |
 | `goprofit_list_payments` | yes | Payment due dates and payment method. Not the paid status. |
 | `goprofit_list_invoices_to_review` | yes | Cassetto Fiscale invoices to check. |
+| `goprofit_invoice_rules` | yes | The user's rules file for the invoice import. |
+| `goprofit_open_invoice` | yes | One invoice: lines, GoProfit choices, missing data, e-invoice notes. |
+| `goprofit_import_invoice` | no | Only when writes are on. Preview, then import with `confirm=True`. |
 
 Errors: `GoProfitError` and HTTP errors become `ToolError`, so the model reads the message.
 

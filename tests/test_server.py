@@ -30,12 +30,16 @@ DATA_TOOLS = {
     "goprofit_list_suppliers",
     "goprofit_list_payments",
     "goprofit_list_invoices_to_review",
+    "goprofit_invoice_rules",
+    "goprofit_open_invoice",
 }
 
 
 @pytest.fixture
 async def mcp_client(make_client):
-    server = create_server(lambda: make_client(), today=lambda: date(2026, 3, 20))
+    server = create_server(
+        lambda: make_client(), today=lambda: date(2026, 3, 20), allow_write=False
+    )
     async with Client(server, raise_exceptions=True) as client:
         yield client
 

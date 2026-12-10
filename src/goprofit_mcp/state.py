@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -67,3 +69,12 @@ class StateStore:
 
     def clear(self) -> None:
         self.path.unlink(missing_ok=True)
+
+
+def append_audit(path: Path, entry: dict[str, Any]) -> None:
+    """Add one line to the audit log of writes. Never write passwords or cookies here."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **entry}, ensure_ascii=False)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        handle.write(line + "\n")

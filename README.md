@@ -25,6 +25,8 @@ Some examples:
 - "Which payments are due next week?"
 - "How many room nights did we sell in August?"
 - "Which invoices from the Cassetto Fiscale wait for a check?"
+- "Import the invoices from the Cassetto Fiscale." (only when changes are on, see
+  below)
 
 The assistant can read: profit and loss reports (by department or by outlet, with
 comparison to other years), the GoProfit indicators (for example cost per
@@ -142,8 +144,22 @@ This service does not log in by itself. If the login ends, run
 ## Read only
 
 By default the assistant can only read data. It cannot change data in GoProfit. To let it
-change data, set `GOPROFIT_ALLOW_WRITE=true` in the settings file. Do this only when you
-need it.
+change data, set `GOPROFIT_ALLOW_WRITE=true` in the settings file, then restart the
+assistant. Do this only when you need it.
+
+## Import invoices
+
+When changes are on, the assistant can import the invoices from the Cassetto Fiscale, in
+the same way as "Inserimento Classico" in GoProfit:
+
+1. The assistant opens an invoice and chooses the department and the account of each
+   line. It can read the e-invoice to find the delivery place.
+2. It shows you a preview. Nothing is saved yet.
+3. When you agree, it saves the invoice in GoProfit and shows the new cost document.
+
+Write your rules in `~/.local/state/goprofit-mcp/rules.md`, for example "Fish from
+supplier X goes to the restaurant, account Pesce". The assistant reads this file before
+it starts. Every saved change is written to `~/.local/state/goprofit-mcp/audit.jsonl`.
 
 ## Commands
 

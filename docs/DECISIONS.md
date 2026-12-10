@@ -135,6 +135,31 @@ One property only: no support for chains.
 If the account starts to use one of these features, add it again (the endpoints are in
 API.md).
 
+## D21. Invoice import with the classic form
+
+The user always uses the classic form ("Inserimento Classico"). The quick AI form shows
+less and has other fields. We open the classic form directly with the link of the quick
+form (`check_aggiungi_..._cassetto`). The user checked that opening it changes nothing,
+so the read tools can open it.
+
+We do not build the POST from a list of known fields. We read all fields from the page
+like the browser and change only what the user chose. New fields in GoProfit then still
+go through with their default values. One real import was used to check that the result
+is equal to the browser POST.
+
+## D22. Behave like the browser for line flags
+
+Lines that GoProfit AI fills in have `CostiFissi=1`. When the user picks an account, the
+page takes the flags of the account (`getAttConto`), often `0`. The account does not use
+fixed and variable costs, so we keep the browser behaviour (user decision).
+
+## D23. One invoice at a time, rules from the user
+
+The import tool does one invoice per call, and it needs `confirm=True` after a preview.
+The rules (which supplier or product goes to which department and account) are in a file
+of the user (`rules.md`, outside git: it has real supplier names). The model reads it with
+`goprofit_invoice_rules`.
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action

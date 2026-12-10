@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     base_url: str = "https://goprofit.cloud"
     state_dir: Path = STATE_DIR
     allow_write: bool = False
+    # Rules for the invoice import (departments and accounts), written by the user.
+    # Default: <state_dir>/rules.md. It can contain real supplier names: keep it out of git.
+    rules_file: Path | None = None
     timeout: float = 30.0
     user_agent: str = DEFAULT_USER_AGENT
     # Do not ask GoProfit for a new email code before this many seconds.
@@ -57,7 +60,16 @@ class Settings(BaseSettings):
     def _strip_slash(cls, value: str) -> str:
         return value.rstrip("/")
 
-    @field_validator("state_dir")
+    @field_validator("state_dir", "rules_file")
     @classmethod
-    def _expand_user(cls, value: Path) -> Path:
-        return value.expanduser()
+    def _expand_user(cls, value: Path | None) -> Path | None:
+        return value.expanduser() if value else None
+
+    @property
+    def rules_path(self) -> Path:
+        return self.rules_file or self.state_dir / "rules.md"
+
+    @property
+    def audit_path(self) -> Path:
+        """JSON lines: one entry for each write sent to GoProfit."""
+        return self.state_dir / "audit.jsonl"

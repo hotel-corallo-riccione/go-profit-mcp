@@ -214,3 +214,199 @@ def payment_row(row_id: int, paid: bool) -> dict:
         ),
         "Azioni": "",
     }
+
+
+# ------------------------------------------------------------------ invoice import
+
+
+def _invoice_line(
+    line_id: int,
+    description: str,
+    total: str,
+    departments: str,
+    accounts: str,
+    *,
+    choice: str = "ai",
+    fixed: str = "1",
+) -> str:
+    key = f"{line_id}_0"
+    return f"""
+<div id="ContainerRigheRipartizioniSingoliArticoli_{line_id}" class="fattura_riga_div"
+     data-id_fatture_righe="{line_id}">
+ <div class="ai_fattura_riga_escl qta1" id="rigaripartizione_{key}">
+  <div class="row"><div class="col">{description} <a data-toggle="modal"><i></i></a>
+    <div class="modal fade"><div class="modal-body">Prima di procedere</div></div>
+    <br/><small>1.00 PZ x {total}={total}€</small><br/></div>
+   <input type="hidden" name="Totale_{line_id}" id="Totale_{line_id}" value="{total}">
+   <select class="form-control" id="s_AI_{key}" name="s_AI_{key}"
+     data-id_fatture_righe="{line_id}" data-chiave="{key}" data-costoricavo="C" data-bac="A"
+     data-id_conti_filter="1002,2002" data-id_reparti_filter="10,11" data-id_fornitori="77">
+     <option value="ai" {"selected" if choice == "ai" else ""}>IA</option>
+     <option value="man" {"selected" if choice == "man" else ""}>Manuale</option></select>
+   <input type="hidden" name="s_id_strutture_ripartizione_{key}" value="5">
+   <select class="form-control" id="s_id_reparti_ripartizione_{key}"
+     name="s_id_reparti_ripartizione_{key}" data-costoricavo="C" data-bac="A">
+     <option value="0">Scegli</option>{departments}</select>
+   <select id="s_id_conti_ripartizione_{key}" name="s_id_conti_ripartizione_{key}"
+     data-chiave="{key}">{accounts}</select>
+   <input type="checkbox" name="s_UsaPercentuale_ripartizione_{key}" value="1" checked>
+   <input type="text" name="s_Percentuale_ripartizione_{key}" value="100.00">
+   <input type="text" name="s_Valore_ripartizione_{key}" value="" readonly>
+   <button name="" onclick="triggerEvent_ClickButtonPeriodoRif(this, event);">P</button>
+   <select name="s_TipoPeriodo_{key}"><option value="0">Scegli</option>
+     <option value="M">Mesi</option></select>
+   <input type="date" name="s_DataCompetenza_{key}" value="">
+   <select name="s_MeseDa_{key}"><option value="0">scegli</option>
+     <option value="1">Gennaio</option></select>
+   <input type="text" name="s_ValorePeriodo_{key}" value="0">
+   <select name="s_CostiFissi_{key}"><option value="1" {"selected" if fixed == "1" else ""}>
+     Costi Fissi</option><option value="0" {"selected" if fixed == "0" else ""}>
+     Costi Variabili</option></select>
+   <select name="s_RipartisciSuChiusura_{key}"><option value="1">Si</option>
+     <option value="0">No</option></select>
+  </div>
+ </div>
+</div>"""
+
+
+INVOICE_FORM = f"""<html><body>
+<h4 class="float-left">Gestione Movimento Passivo - Fornitore Prova S.r.l.
+  <button class="btn">File cassetto</button></h4>
+<form id="formaddmovatt" class="bs4_formvalidate_spinner" method="post"
+      action="/gest/movimenti.php" enctype="multipart/form-data">
+ <input type="hidden" name="NumeroArticoli" value="2">
+ <input type="date" name="DataDocumento" value="2026-12-07" readonly>
+ <input type="text" name="NumeroDocumento" value="FT-100" readonly>
+ <input type="text" name="Prezzo" value="60.75" readonly>
+ <input type="text" name="ImpostaImportoDocumento" value="6.08" readonly>
+ <input type="text" name="TotaleImportoPagamento" value="66.83" readonly>
+ <input type="text" name="NoteMovimento" value="Array">
+ <select name="TipoPagamentoModalita"><option value="0">Non Definito</option>
+   <option value="C" selected>Scadenze Personalizzate</option></select>
+ <button>add</button>
+ <input type="date" name="DataPagamento_0" value="2027-01-31">
+ <input type="text" name="ImportoPagamento_0" value="66.83">
+ <select name="ModalitaPagamento_0"><option value="0">Scegli</option>
+   <option value="MP05" selected>bonifico</option></select>
+ <select name="IBAN_0"><option value="0">Scegli</option>
+   <option value="IT00X0000000000000000000001" selected>IT00X00000000</option></select>
+ <input type="date" name="DataPagamento_1" value="">
+ <input type="text" name="ImportoPagamento_1" value="">
+ <select name="ModalitaPagamento_1"><option value="0">Scegli</option>
+   <option value="MP05">bonifico</option></select>
+ <select name="IBAN_1"><option value="0">Scegli</option></select>
+ <select name="TipoPeriodo"><option value="M" selected>Mesi</option>
+   <option value="Y">Anni</option></select>
+ <select name="MetaDa"><option value="1" selected>Inizio</option>
+   <option value="15">Metà</option></select>
+ <select name="MeseDa"><option value="0">scegli</option><option value="10">Ottobre</option>
+   <option value="11" selected>Novembre</option><option value="12">Dicembre</option></select>
+ <select name="AnnoDa"><option value="0">scegli</option><option value="2026" selected>2026</option>
+   <option value="2027">2027</option></select>
+ <input type="text" name="ValorePeriodo" value="1.0">
+ <input type="hidden" name="CostiDiretti" value="1">
+ <select name="CostiFissi"><option value="-1" selected>Singole Righe</option>
+   <option value="1">Costi Fissi</option></select>
+ <input type="hidden" name="RipartisciSuChiusura" value="-1">
+ <select name="DividiPer"><option value="1" selected>giorni</option>
+   <option value="2">mesi</option></select>
+ <input type="hidden" name="TipoRipartizione" value="S">
+ <input type="hidden" name="id_strutture_ripartizione_0" value="5">
+ <select name="id_reparti_ripartizione_0"><option value="0">Scegli</option>
+   <option value="10">Ristorante</option><option value="11">Bar</option>
+   <option value="12">Utenze</option><option value="13">Colazione</option></select>
+ <select name="id_conti_ripartizione_0"><option value="0" selected disabled>scegli</option>
+ </select>
+ <input type="checkbox" name="UsaPercentuale_ripartizione_0" value="1" checked>
+ <input type="hidden" name="NuovaChiaveT" value="1">
+ <input type="checkbox" name="checksplitarticoli" value="1">
+ {
+    _invoice_line(
+        501,
+        "OLIO EXTRAVERGINE 5L",
+        "40.5",
+        '<option value="10" selected>Ristorante</option>',
+        '<option value="0">scegli</option><option value="1001" selected>Alimenti -&gt; Olio'
+        "</option>",
+    )
+}
+ {
+    _invoice_line(
+        502,
+        "SPIGOLA FRESCA",
+        "20.25",
+        '<option value="11">Bar</option><option value="10">Ristorante</option>',
+        '<option value="0" selected disabled>scegli</option>'
+        '<option value="1002">Alimenti -&gt; Pesce</option>'
+        '<option value="2002">Alimenti -&gt; Pesce</option>',
+    )
+}
+ <input type="hidden" name="Azione" value="salvaform_gestisci_movimenti_passivi_ac">
+ <input type="hidden" name="bAC" value="A">
+ <input type="hidden" name="id_movimenti" value="0">
+ <input type="hidden" name="id_fornitori" value="77">
+ <input type="hidden" name="id_buste_pagine" value="">
+ <input type="hidden" name="id_fatture" value="9001">
+ <input type="hidden" name="id_cassetto_scansionati" value="4242">
+ <input type="submit" value="CONFERMA">
+</form></body></html>"""
+
+# Accounts of each department (reply of getSelectConti, SceltaAI = man).
+DEPARTMENT_ACCOUNTS = {
+    "10": [("1001", "Alimenti -> Olio"), ("1002", "Alimenti -> Pesce"), ("1003", "Pulizia")],
+    "11": [("2002", "Alimenti -> Pesce"), ("2003", "Bevande -> Vino")],
+    "12": [("3001", "Gas -> Gas Sede 1"), ("3002", "Gas -> Gas Sede 2")],
+}
+# Account flags (reply of getAttConto).
+ACCOUNT_FLAGS = {"1002": ("0", "0"), "2002": ("0", "1"), "1003": ("1", "0")}
+
+
+def select_accounts_reply(department_id: str, name: str) -> dict:
+    options = "".join(
+        f'<option value="{value}" >{label}</option>'
+        for value, label in DEPARTMENT_ACCOUNTS.get(department_id, [])
+    )
+    select = (
+        f'<label for="id_conti">Conto</label><select name="{name}" id="{name}">'
+        f'<option value="0"  selected  disabled> scegli</option>{options}</select>'
+    )
+    return {"success": True, "SelectConti": select, "CostiFissi": 1, "RipartisciSuChiusura": 1}
+
+
+def account_flags_reply(account_id: str) -> dict:
+    fixed, closing = ACCOUNT_FLAGS.get(account_id, ("0", "0"))
+    return {
+        "success": True,
+        "aConto": {"id_conti": account_id, "CostiFissi": fixed, "RipartisciSuChiusura": closing},
+    }
+
+
+_XML_PAGE = """<style>table.tbFoglio { width: 100% }</style><div class="row"><div class="col">
+<html><body><div id="fattura-elettronica">
+<table class="tbHeader"><tr><td><table class="tableHead"><tr><td>Fornitore Prova</td></tr>
+</table></td></tr></table>
+<table class="tbFoglio"><tr><th>Tipologia documento</th><th>Numero documento</th>
+<th>Data documento</th></tr><tr><td>TD01 fattura</td><td>FT-100</td><td>07-12-2026</td></tr>
+</table>
+<table class="tbFoglio"><tr><th>Causale</th></tr><tr><td>CONSEGNA RISTORANTE</td></tr></table>
+<table class="tbFoglio"><tr><th>Cod. articolo</th><th>Descrizione</th><th>Quantità</th>
+<th>Prezzo unitario</th><th>UM</th><th>Sconto o magg.</th><th>%IVA</th><th>Prezzo totale</th>
+</tr>
+<tr><td></td><td>DDT 55 del 06-12-2026</td><td></td><td></td><td></td><td></td><td></td><td></td>
+</tr>
+<tr><td></td><td>-----------</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>A1 (Codice Art. Fornitore)</td><td>OLIO EXTRAVERGINE 5L</td><td>1,00</td><td>40,50</td>
+<td>PZ</td><td></td><td>10,00</td><td>40,50</td></tr>
+<tr><td>B2 (Codice Art. Fornitore)</td><td>SPIGOLA FRESCA Spedito a: Via Mare 1</td><td>1,50</td>
+<td>13,50</td><td>KG</td><td></td><td>10,00</td><td>20,25</td></tr>
+</table>
+<table class="tbFoglio"><tr><th>Modalità pagamento</th><th>Importo</th></tr>
+<tr><td>MP05 bonifico</td><td>66,83</td></tr><tr><th>Totale documento</th></tr>
+<tr><td>66,83</td></tr></table>
+</div></body></html></div></div>"""
+
+
+def xml_view_reply() -> dict:
+    from urllib.parse import quote_plus
+
+    return {"success": True, "sRet": quote_plus(_XML_PAGE), "sTitle": "IT000_test.xml"}

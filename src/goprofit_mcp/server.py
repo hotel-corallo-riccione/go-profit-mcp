@@ -18,8 +18,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import allocations, checks, tables
-from .client import GoProfitClient, GoProfitError, LoginStatus
+from . import allocations, checks, invoices, tables
+from .client import GoProfitClient, GoProfitError, LoginStatus, parse_json
 from .config import Settings
 from .dashboard import SECTION_KEYS, merge
 from .parse import MONTHS_IT
@@ -33,6 +33,7 @@ from .reports import (
     Reports,
     build_tree,
 )
+from .state import append_audit
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +78,14 @@ Glossary (Italian terms that users write):
 
 Amounts are in euro. In goprofit_report, revenue and profit are positive and costs are
 negative. In goprofit_kpis, costs are positive (as GoProfit shows them).
+
+Invoices (e-invoices from the Cassetto Fiscale): goprofit_list_invoices_to_review lists
+them. goprofit_invoice_rules has the user's rules for departments and accounts: read it
+one time before you process invoices. goprofit_open_invoice shows one invoice: lines,
+the department and account that GoProfit AI filled in, the lines without a choice, and
+the e-invoice notes (orders, delivery notes, delivery place). If writes are on,
+goprofit_import_invoice imports it: first without confirm (preview), show the preview to
+the user, then with confirm=True only after the user agrees. Import one invoice at a time.
 
 Login: GoProfit uses a code sent by email. If a tool says that a code is needed, ask
 the user for the code from the GoProfit email, then call goprofit_login_verify.
@@ -208,6 +217,72 @@ class ReportResult(BaseModel):
     )
     top_suppliers: list[dict[str, Any]] = Field(
         default_factory=list, description="Biggest suppliers in the period (GoProfit chart)."
+    )
+
+
+class InvoiceView(BaseModel):
+    invoice_id: int
+    supplier: str | None
+    missing: list[str] = Field(description="What the import still needs.")
+    document: dict[str, Any] = Field(description="Date, number, net amount, VAT, total.")
+    period: dict[str, Any] = Field(
+        description="Accrual period that GoProfit proposes: start month (YYYY-MM), length."
+    )
+    payments: list[dict[str, Any]]
+    lines: list[dict[str, Any]] = Field(
+        description="Invoice lines with the department and account of GoProfit. "
+        "needs_choice = no account yet. ai_departments = departments that GoProfit AI "
+        "suggests for the line."
+    )
+    departments: list[str] = Field(description="All departments that a line can use.")
+    accounts: dict[str, list[str]] | None = Field(
+        default=None, description="Accounts of the departments in `accounts_for`."
+    )
+    e_invoice: dict[str, Any] | None = Field(
+        default=None,
+        description="From the e-invoice XML: lines (their text can have the delivery "
+        "address), notes (orders, delivery notes) and details (document type, reason "
+        "(Causale), totals, payment).",
+    )
+
+
+class InvoiceRules(BaseModel):
+    path: str
+    exists: bool
+    rules: str | None
+
+
+class LineChoiceInput(BaseModel):
+    line: int = Field(ge=1, description="Line number from goprofit_open_invoice.")
+    department: str = Field(description="Department name, for example 'Bar'.")
+    account: str = Field(
+        description="Account name: 'Group -> Account' (for example 'Alimenti -> Pesce'), "
+        "or only the account if it is unique in the department."
+    )
+
+
+class OtherLinesInput(BaseModel):
+    department: str
+    account: str
+
+
+class ImportResult(BaseModel):
+    status: Literal["preview", "imported"]
+    invoice_id: int
+    supplier: str | None
+    document: dict[str, Any]
+    period: dict[str, Any]
+    lines: list[dict[str, Any]] = Field(description="Department and account of each line.")
+    changes: list[dict[str, Any]] = Field(
+        description="Document and period fields that differ from GoProfit."
+    )
+    problems: list[str] = Field(description="Fix these before confirm.")
+    message: str
+    cost_documents: list[dict[str, Any]] | None = Field(
+        default=None, description="After import: the new cost document in GoProfit."
+    )
+    still_to_review: bool | None = Field(
+        default=None, description="After import: True if the invoice is still in the list."
     )
 
 
@@ -348,8 +423,14 @@ async def keep_alive_loop(client: GoProfitClient, interval: float) -> None:
 def create_server(
     client_factory: Callable[[], GoProfitClient] | None = None,
     today: Callable[[], date] = date.today,
+    allow_write: bool | None = None,
 ) -> MCPServer:
-    """Make the server. Tests give a client_factory with a fake GoProfit, and a date."""
+    """Make the server. Tests give a client_factory with a fake GoProfit, and a date.
+
+    Write tools exist only if writes are on (GOPROFIT_ALLOW_WRITE, or allow_write).
+    """
+    if allow_write is None:
+        allow_write = Settings().allow_write
 
     @asynccontextmanager
     async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
@@ -930,6 +1011,193 @@ def create_server(
                 app(ctx).client, tables.INVOICES_TO_REVIEW, offset=offset, limit=limit
             )
         return _list_result(page)
+
+    # ------------------------------------------------------------ invoices
+
+    @mcp.tool(title="GoProfit invoice rules", annotations=READ_ONLY)
+    async def goprofit_invoice_rules(ctx: Context[AppContext]) -> InvoiceRules:
+        """The user's rules to choose departments and accounts for invoice lines.
+
+        Read them one time before you process invoices. If there is no file, ask the user
+        how to book the lines.
+        """
+        path = app(ctx).client.settings.rules_path
+        try:
+            rules = path.read_text("utf-8")
+        except FileNotFoundError:
+            return InvoiceRules(path=str(path), exists=False, rules=None)
+        except OSError as error:
+            raise ToolError(f"Cannot read the rules file {path}: {error}") from error
+        return InvoiceRules(path=str(path), exists=True, rules=rules)
+
+    @mcp.tool(title="GoProfit open invoice", annotations=READ_ONLY)
+    async def goprofit_open_invoice(
+        ctx: Context[AppContext],
+        invoice_id: Annotated[
+            int, Field(description="`id` from goprofit_list_invoices_to_review.")
+        ],
+        accounts_for: Annotated[
+            list[str] | None,
+            Field(description="Also list the accounts of these departments, for example ['Bar']."),
+        ] = None,
+        e_invoice: Annotated[
+            bool, Field(description="Also read the e-invoice XML (notes, delivery place).")
+        ] = True,
+    ) -> InvoiceView:
+        """Open an invoice to review in the classic GoProfit import form. Changes nothing.
+
+        Shows each line with the department and account that GoProfit filled in. Lines
+        with needs_choice=True have no account: choose one with the user's rules. The
+        e-invoice notes can show the delivery place (restaurant, breakfast, bar).
+        """
+        client = app(ctx).client
+        with tool_errors():
+            form = await invoices.open_form(client, invoice_id)
+            view = invoices.describe_form(form)
+            accounts = None
+            if accounts_for:
+                if not form.lines:
+                    raise GoProfitError("The invoice has no lines.")
+                accounts = {}
+                for name in accounts_for:
+                    department = invoices.find_option(form.departments, name, "department")
+                    options = await invoices.department_accounts(
+                        client, form, form.lines[0], department
+                    )
+                    accounts[department.name] = [option.name for option in options]
+            xml = None
+            if e_invoice:
+                xml = await invoices.open_xml(client, invoice_id)
+        return InvoiceView(**view, accounts=accounts, e_invoice=xml)
+
+    if allow_write:
+
+        @mcp.tool(
+            title="GoProfit import invoice",
+            annotations=ToolAnnotations(
+                read_only_hint=False,
+                destructive_hint=False,
+                idempotent_hint=False,
+                open_world_hint=True,
+            ),
+        )
+        async def goprofit_import_invoice(
+            ctx: Context[AppContext],
+            invoice_id: Annotated[
+                int, Field(description="`id` from goprofit_list_invoices_to_review.")
+            ],
+            lines: Annotated[
+                list[LineChoiceInput] | None,
+                Field(
+                    description="Department and account for lines. Lines that you do not "
+                    "give keep the values of GoProfit."
+                ),
+            ] = None,
+            other_lines: Annotated[
+                OtherLinesInput | None,
+                Field(
+                    description="Department and account for every line that is not in "
+                    "`lines`. Also replaces the values of GoProfit on those lines."
+                ),
+            ] = None,
+            period_start: Annotated[
+                str | None,
+                Field(
+                    pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+                    description="First accrual month, YYYY-MM. Default: GoProfit's value.",
+                ),
+            ] = None,
+            period_months: Annotated[
+                int | None,
+                Field(ge=1, le=120, description="Number of months. Default: GoProfit's value."),
+            ] = None,
+            confirm: Annotated[
+                bool,
+                Field(
+                    description="False: preview only, nothing is sent. True: import the "
+                    "invoice. Use True only after the user agreed to the preview."
+                ),
+            ] = False,
+        ) -> ImportResult:
+            """Import an invoice to review as a cost document (classic GoProfit form).
+
+            Without confirm: shows what will be saved, and problems (lines without an
+            account). Show it to the user. With confirm=True: saves it in GoProfit, then
+            reads the new cost document back. This changes real data.
+            """
+            client = app(ctx).client
+            choices = [invoices.LineChoice(c.line, c.department, c.account) for c in lines or []]
+            start = None
+            if period_start:
+                year, month = period_start.split("-")
+                start = (int(year), int(month))
+            with tool_errors():
+                prepared = await invoices.prepare_import(
+                    client,
+                    invoice_id,
+                    choices,
+                    start,
+                    period_months,
+                    (other_lines.department, other_lines.account) if other_lines else None,
+                )
+            form = prepared.form
+            result = ImportResult(
+                status="preview",
+                invoice_id=invoice_id,
+                supplier=form.supplier,
+                document=form.document(),
+                period=invoices.period_of(prepared.fields),
+                lines=prepared.lines,
+                changes=prepared.document_changes,
+                problems=prepared.problems,
+                message="Preview: nothing was sent. Show it to the user. Call again with "
+                "confirm=True after the user agrees.",
+            )
+            if not confirm:
+                return result
+            if prepared.problems:
+                raise ToolError("Not imported: " + " ".join(prepared.problems))
+
+            entry = {
+                "tool": "goprofit_import_invoice",
+                "invoice_id": invoice_id,
+                "supplier": form.supplier,
+                "document": form.document(),
+                "changes": prepared.changes,
+            }
+            with tool_errors():
+                try:
+                    response = await client.post_form(
+                        invoices.MOVEMENTS, prepared.fields, write=True
+                    )
+                    reply = parse_json(response)
+                except Exception as error:
+                    append_audit(client.settings.audit_path, {**entry, "error": str(error)})
+                    raise
+                append_audit(client.settings.audit_path, {**entry, "reply": reply})
+                if not reply.get("success"):
+                    raise GoProfitError(
+                        f"GoProfit did not import the invoice: {invoices.save_error(reply)}"
+                    )
+                review = await tables.fetch_all(
+                    client, tables.INVOICES_TO_REVIEW, max_rows=MAX_SUMMARY_ROWS
+                )
+                number = form.document()["number"]
+                costs = await tables.fetch(client, tables.COSTS, search=number or "", limit=20)
+            documents = [
+                _compact(row)
+                for row in costs.rows
+                if row.get("document_number") == number
+                and (row.get("invoice_file_id") in (invoice_id, None))
+            ]
+            return result.model_copy(
+                update={
+                    "status": "imported",
+                    "message": "Imported. Check the cost document below.",
+                    "cost_documents": documents,
+                    "still_to_review": any(row.get("id") == invoice_id for row in review.rows),
+                }
+            )
 
     return mcp
 
