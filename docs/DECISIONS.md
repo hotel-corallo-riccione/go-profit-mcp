@@ -57,11 +57,11 @@ Lists use the bootstrap-table data URLs (JSON). Reports use the `getData()` arra
 report page and we sum the tree ourselves. HTML parsing is only for the report form and
 for cell values. This is faster and breaks less when the layout changes.
 
-## D10. Clear the sticky search
+## D10. Always send the search
 
-GoProfit keeps the last `search` of each list on the server. We do not know yet if it is
-per session or per user. To be safe, we always send all list parameters and clear the
-search after use. Cost: one small request.
+GoProfit keeps the last `search` of each list in the session. A test showed that it is per
+session, not per user: a search of the AI does not show in the user's browser. So we only
+send all list parameters (also an empty search) and do not clear the search afterwards.
 
 ## D11. Read report options from the form
 

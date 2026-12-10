@@ -100,8 +100,8 @@ new email for each tool call.
 ## Lists
 
 - Every call sends `search`, `filter`, `sort`, `order`, `offset`, `limit` (max 200).
-- `search` is sticky on the server. After a call with a search, one more call clears it
-  (`search=`, `limit=1`), so the web app does not show the search of the AI.
+- `search` is sticky in the GoProfit session, so every call sends it, also when empty.
+  The user's browser has its own session and does not see it.
 - Rows are converted to English keys, numbers, ISO dates and plain text. Empty values are
   left out of the tool result.
 - Cost rows also have `period_start` (`YYYY-MM`) and `period_months`, read from the period

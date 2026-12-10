@@ -73,7 +73,7 @@ Parameters added to the data URL:
 | --- | --- |
 | `offset`, `limit` | Paging. |
 | `sort`, `order` | Column name and `asc`/`desc`. Without `sort` the order changes between calls. |
-| `search` | Text in many columns. **Sticky:** the server keeps the last value per table and also writes it into the list page (`data-search-text`). Send `search=` to clear it. |
+| `search` | Text in many columns. **Sticky per session:** the server keeps the last value per table and writes it into the list page (`data-search-text`). Without a `search` parameter, the saved value is used. Other sessions (the user's browser) do not see it (tested). |
 | `filter` | JSON `{"Column": "text"}`. Substring match. Not sticky. |
 
 Cell values can be HTML. Amounts use the Italian format (`1.234,56 &euro;`). Dates are

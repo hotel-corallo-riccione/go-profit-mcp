@@ -3,8 +3,9 @@
 Each list page has a table with a `data-url`. That URL returns `{"total": N, "rows": [...]}`
 and accepts: search, filter (JSON, substring match per column), sort, order, offset, limit.
 
-GoProfit saves the last `search` of each table on the server. So we always send every
-parameter, and after a search we send one more request with an empty search.
+GoProfit saves the last `search` of each table in the session (not for the user: a test
+showed that the browser of the same user does not see it). Without a `search` parameter,
+the saved value is used. So we always send every parameter, also an empty search.
 """
 
 from __future__ import annotations
@@ -63,7 +64,6 @@ async def fetch(
     offset: int = 0,
     limit: int = 50,
     params: Mapping[str, str] | None = None,
-    reset_search: bool = True,
 ) -> Page:
     """Get one page of a list. `filters` and `sort` use GoProfit column names."""
     query = {
@@ -75,11 +75,7 @@ async def fetch(
         "limit": str(min(max(limit, 1), MAX_LIMIT)),
         **(params or {}),
     }
-    try:
-        data = parse_json(await client.get(table.data_url, ajax=True, params=query))
-    finally:
-        if search and reset_search:
-            await _reset_search(client, table)
+    data = parse_json(await client.get(table.data_url, ajax=True, params=query))
     rows = data.get("rows")
     if not isinstance(rows, list):
         raise GoProfitError(f"GoProfit list '{table.name}' sent no rows.")
@@ -92,41 +88,26 @@ async def fetch(
 
 async def fetch_all(client: GoProfitClient, table: Table, *, max_rows: int, **kwargs: Any) -> Page:
     """Get every matching row, in pages. Error if more than max_rows match."""
-    search = kwargs.get("search") or ""
     rows: list[Row] = []
     seen: set[Any] = set()
-    try:
-        first = await fetch(client, table, offset=0, limit=MAX_LIMIT, reset_search=False, **kwargs)
-        if first.total > max_rows:
-            raise GoProfitError(
-                f"{first.total} rows match. The limit for a summary is {max_rows}. "
-                "Use more filters (for example a shorter date range)."
-            )
-        page = first
-        while True:
-            for row in page.rows:
-                key = row.get("id") or id(row)
-                if key not in seen:
-                    seen.add(key)
-                    rows.append(row)
-            next_offset = page.offset + len(page.rows)
-            if not page.rows or next_offset >= first.total:
-                break
-            page = await fetch(
-                client, table, offset=next_offset, limit=MAX_LIMIT, reset_search=False, **kwargs
-            )
-    finally:
-        if search:
-            await _reset_search(client, table)
+    first = await fetch(client, table, offset=0, limit=MAX_LIMIT, **kwargs)
+    if first.total > max_rows:
+        raise GoProfitError(
+            f"{first.total} rows match. The limit for a summary is {max_rows}. "
+            "Use more filters (for example a shorter date range)."
+        )
+    page = first
+    while True:
+        for row in page.rows:
+            key = row.get("id") or id(row)
+            if key not in seen:
+                seen.add(key)
+                rows.append(row)
+        next_offset = page.offset + len(page.rows)
+        if not page.rows or next_offset >= first.total:
+            break
+        page = await fetch(client, table, offset=next_offset, limit=MAX_LIMIT, **kwargs)
     return Page(total=first.total, offset=0, rows=rows)
-
-
-async def _reset_search(client: GoProfitClient, table: Table) -> None:
-    """Clear the saved search, so the web app does not show the search of the AI."""
-    query = {"search": "", "filter": "{}", "offset": "0", "limit": "1"}
-    if table.default_sort:
-        query |= {"sort": table.default_sort, "order": "desc"}
-    await client.get(table.data_url, ajax=True, params=query)
 
 
 # ------------------------------------------------------------------ converters

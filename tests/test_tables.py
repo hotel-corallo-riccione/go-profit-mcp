@@ -61,19 +61,21 @@ async def test_fetch_sends_every_parameter(client, fake):
     assert page.total == 1 and not page.has_more
 
 
-async def test_search_is_reset_after_use(client, fake):
+async def test_search_is_always_sent(client, fake):
+    """GoProfit keeps the last search in the session: an empty search must be sent too."""
     seen = serve_rows(fake, [cost_row(1)])
     await tables.fetch(client, tables.COSTS, search="Uno")
+    await tables.fetch(client, tables.COSTS)
     assert [r.url.params["search"] for r in seen] == ["Uno", ""]
 
 
-async def test_fetch_all_pages_and_resets_once(client, fake):
+async def test_fetch_all_pages(client, fake):
     rows = [cost_row(n) for n in range(1, 451)]
     seen = serve_rows(fake, rows)
     page = await tables.fetch_all(client, tables.COSTS, max_rows=1000, search="Uno")
     assert len(page.rows) == 450
-    assert [r.url.params["offset"] for r in seen] == ["0", "200", "400", "0"]
-    assert [r.url.params["search"] for r in seen] == ["Uno", "Uno", "Uno", ""]
+    assert [r.url.params["offset"] for r in seen] == ["0", "200", "400"]
+    assert [r.url.params["search"] for r in seen] == ["Uno", "Uno", "Uno"]
 
 
 async def test_fetch_all_limit(client, fake):
