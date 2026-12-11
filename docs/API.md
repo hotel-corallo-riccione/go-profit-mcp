@@ -312,6 +312,34 @@ Checked on one real import: the fields that we read from the page (like `new
 FormData(form)`) plus the JS values above are equal to the browser POST, in the same
 order.
 
+## Manual cost document
+
+Menu "Movimento Passivo - Manuale". Used for monthly payroll: one document per staff supplier (one
+for each department) and month, one line, `TipoCosto=L`.
+
+| Step | Request | Reply |
+| --- | --- | --- |
+| Supplier form | `GET /gest/movimenti.php?Azione=formaggiungi_movimenti_passivi_manuale` | Form: `id_fornitori_text`, `id_fornitori`, `Azione`, `cf=movimenti_passivi_form_forn`, `id_movimenti` (empty). Changes nothing. |
+| Supplier | `POST /gest/movimenti.php` (multipart), `Azione=check_aggiungi_movimenti_passivi` | `url_location`: `formscegli_movimenti_passivi&id_fornitori=S`. No draft seen. |
+| Choice | `GET formscegli_movimenti_passivi&id_fornitori=S` | Links: CONFERMA = `formrighe_movimenti_passivi&id_fornitori=S`, SALTA = classic form without lines. |
+| Lines form | `GET formrighe_movimenti_passivi&id_fornitori=S` | Form `#formadddoc`: `Descrizione_0`, `Totale_0` (`0`), `Azione=righe_movimenti_passivi`, `TipoCosto` (`L` for labour), `id_fornitori`. More lines: `DocumentoAddRiga`. |
+| Lines | `POST /gest/movimenti.php` (multipart), `Azione=righe_movimenti_passivi`, `Totale_0` as `1234.56` | `url_location`: `form_gestisci_movimenti_passivi_ac&id_fatture=F&id_fornitori=S`. **GoProfit makes a draft** (`id_fatture`, lines with ids). It is not a cost document yet. |
+| Classic form | `GET form_gestisci_movimenti_passivi_ac&id_fatture=F&id_fornitori=S` | Same form `#formaddmovatt` as the invoice import. `DataDocumento=0000-00-00`, `MeseDa=0`, `ValorePeriodo` empty, `bAC=L`, `id_movimenti=0`, `id_cassetto_scansionati=0`. The line part has the supplier's usual department and account (`s_AI=ai`). |
+| Departments | `POST /gest/funzionitrasversali.php` (URL-encoded) `Azione=getSelectRepartiMovimenti`, `SceltaAI=man`, `CostoRicavo=C`, `bac`, `id_strutture`, `name`, `id`, `chiave`, `id_fatture_righe`, `id_conti_filter=0`, `id_reparti_filter=0`, `id_strutture_filter=0`, `id_fornitori` | JSON `SelectReparti`, `SelectStrutture`, `SelectConti` (HTML). With an empty `id_strutture`, `SelectStrutture` has the default property. `id_fatture_righe=0` works. |
+| New line part | `POST funzionitrasversali.php` `Azione=getHTMLRowRipartizioniSingoliArticoli`, `Chiave`, `id_fatture_righe`, `id_fornitori`, `RipartisciSuChiusura`, `id_conti_filter` | JSON `Html` (fields of the new part `s_..._L_K`), `NuovaChiave`. `Chiave` comes from `data-nuova-chiave` of the add button of the line (`2` on a new draft). |
+| Save | `POST /gest/movimenti.php` (multipart), `Azione=salvaform_gestisci_movimenti_passivi_ac` | `{"success": true, "url_location": ...}`. Now the cost document exists. "Inserito da" is the GoProfit user of the session. |
+
+Parts of one line:
+
+- Part with a percent: `s_UsaPercentuale_ripartizione_K=1`, `s_Percentuale_...=100.00`.
+  Its amount is the percent of the rest (line total minus the fixed parts).
+- Part with a fixed amount: no `s_UsaPercentuale_...`, `s_Percentuale_...=0`,
+  `s_Valore_...` = the amount.
+- GoProfit numbers the parts again when it saves (`_0`, `_1`).
+- `s_RipartisciSuChiusura_K`: the select shows no choice, so the browser sends `1`. The
+  saved documents have `0`, like `getAttConto` of the account. We send the
+  `getAttConto` values.
+
 ## Other endpoints (not used yet)
 
 - `/gest/funzionitrasversali.php` (POST `Azione=...`): form helpers, for example
@@ -321,5 +349,5 @@ order.
 - `/gest/conti.php?Azione=elenco_conti_albero`, `elenco_vConti&CR=C|R`: chart of accounts.
 - Exports: add `&IDTableCheck=&export_excel=1` or `&export_pdf=1` to a list page URL.
 - Write actions seen (phase 2): `salvabudget`, `SettaPagataSiNoFattura`,
-  `formaggiungi_movimenti_passivi_manuale`, `form_aggiungi_movimenti_attivi`,
+  `form_aggiungi_movimenti_attivi`,
   `form_imposta_dati_occupazione`, `elimina_*`.

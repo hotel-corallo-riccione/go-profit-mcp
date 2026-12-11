@@ -205,6 +205,17 @@ so the model took them as complete. Now each cut list ends with one `other` item
 lists add up to the total, and a `note` says how many items there are. `top` sets the
 length.
 
+## D29. Manual documents: the browser steps, and the draft id
+
+A manual cost document needs three posts. The second one makes a draft in GoProfit
+before the document exists. We keep all browser steps (D3) instead of a shortcut. If a
+step after the draft fails, the error gives the draft id, and `draft_id` saves that
+draft. So a second call does not make a second draft. The preview reads only: it
+resolves names with `id_fatture_righe=0`, which GoProfit accepts.
+
+One fixed part and one "rest" part copy how the user splits a payroll between two
+departments in the browser. More parts are rare: do them in the browser.
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action

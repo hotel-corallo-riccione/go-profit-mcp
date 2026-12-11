@@ -27,6 +27,8 @@ Some examples:
 - "Which invoices from the Cassetto Fiscale wait for a check?"
 - "Import the invoices from the Cassetto Fiscale." (only when changes are on, see
   below)
+- "Enter the March salaries of the bar: 8,000.00, of which 1,000.00 goes to the restaurant."
+  (only when changes are on, see below)
 
 The assistant can read: profit and loss reports (by department or by outlet, with
 comparison to other years), the GoProfit indicators (for example cost per
@@ -173,6 +175,15 @@ assistant to write the rule for you.
 Write your other rules in `~/.local/state/goprofit-mcp/rules.md`, for example "Fish from
 supplier X goes to the restaurant, account Pesce". The assistant reads this file before
 it starts. Every saved change is written to `~/.local/state/goprofit-mcp/audit.jsonl`.
+
+## Enter salaries and other manual costs
+
+When changes are on, the assistant can enter a manual cost document ("Movimento Passivo
+- Manuale"), for example the salaries of one department for one month. Give it the
+department and the amount. It looks at the document of the month before and does the
+same: same supplier, same text, same department and account, same split. It shows you
+the document first, and it tells you if the month already has a document. When you
+agree, it saves the document and shows it.
 
 ## Commands
 

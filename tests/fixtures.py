@@ -410,3 +410,127 @@ def xml_view_reply() -> dict:
     from urllib.parse import quote_plus
 
     return {"success": True, "sRet": quote_plus(_XML_PAGE), "sTitle": "IT000_test.xml"}
+
+
+# ------------------------------------------------------------------ manual cost document
+
+MANUAL_SUPPLIER_ROWS = [
+    {
+        "RagioneSociale": "Personale Sala",
+        "CodiceEconomico": "000",
+        "TipoCostoText": "Costo del Lavoro",
+        "Azioni": '<a href="/gest/fornitori.php?Azione=form_fornitori_dati&id_fornitori=88">x</a>',
+    },
+    {
+        "RagioneSociale": "Personale Sala Extra",
+        "CodiceEconomico": "001",
+        "TipoCostoText": "Costo del Lavoro",
+        "Azioni": '<a href="/gest/fornitori.php?Azione=form_fornitori_dati&id_fornitori=89">x</a>',
+    },
+]
+
+MANUAL_LINES_PAGE = """<html><body>
+<form id="formadddoc" class="bs4_formvalidate" method="post" action="/gest/movimenti.php">
+ <input type="text" id="Descrizione_0" name="Descrizione_0">
+ <input type="text" id="Totale_0" name="Totale_0" value="0">
+ <button onclick="DeleteThis('rigadocumento_0')">x</button>
+ <input type="hidden" name="Azione" value="righe_movimenti_passivi">
+ <input type="hidden" name="TipoCosto" value="L">
+ <input type="hidden" name="id_fornitori" value="88">
+ <input type="submit" value="CONFERMA">
+</form></body></html>"""
+
+
+def _manual_part(key: str, line_id: str) -> str:
+    return f"""
+ <div id="rigaripartizione_{key}">
+   <select id="s_AI_{key}" name="s_AI_{key}" data-chiave="{key}" data-costoricavo="C"
+     data-bac="L" data-id_conti_filter="4001" data-id_reparti_filter="20"
+     data-id_fatture_righe="{line_id}" data-id_fornitori="88">
+     <option value="ai" selected>IA</option><option value="man">Manuale</option></select>
+   <input type="hidden" name="s_id_strutture_ripartizione_{key}" value="5">
+   <select id="s_id_reparti_ripartizione_{key}" name="s_id_reparti_ripartizione_{key}"
+     data-costoricavo="C" data-bac="L">
+     <option value="0">Scegli</option><option value="20" selected>Sala</option></select>
+   <select id="s_id_conti_ripartizione_{key}" name="s_id_conti_ripartizione_{key}"
+     data-chiave="{key}"><option value="4001">Salari</option></select>
+   <input type="checkbox" name="s_UsaPercentuale_ripartizione_{key}" value="1" checked>
+   <input type="text" name="s_Percentuale_ripartizione_{key}" value="100.00">
+   <input type="text" name="s_Valore_ripartizione_{key}" value="" readonly>
+   <select name="s_TipoPeriodo_{key}"><option value="0">Scegli</option></select>
+   <input type="text" name="s_ValorePeriodo_{key}" value="0">
+   <select name="s_CostiFissi_{key}"><option value="1">Costi Fissi</option></select>
+   <select name="s_RipartisciSuChiusura_{key}"><option value="1">Si</option>
+     <option value="0">No</option></select>
+ </div>"""
+
+
+MANUAL_DRAFT_FORM = f"""<html><body>
+<h4>Gestione Movimento Passivo - Personale Sala</h4>
+<form id="formaddmovatt" method="post" action="/gest/movimenti.php">
+ <input type="hidden" name="NumeroArticoli" value="1">
+ <input type="date" name="DataDocumento" value="0000-00-00">
+ <input type="text" name="Prezzo" value="5000.00">
+ <select name="TipoPeriodo"><option value="M" selected>Mesi</option></select>
+ <select name="MetaDa"><option value="1" selected>Inizio</option></select>
+ <select name="MeseDa"><option value="0" selected>scegli</option><option value="3">Marzo</option>
+   </select>
+ <select name="AnnoDa"><option value="0">scegli</option><option value="2026" selected>2026</option>
+   </select>
+ <input type="text" name="ValorePeriodo" value="">
+ <input type="hidden" name="TipoRipartizione" value="S">
+ <input type="hidden" name="Totale_601" value="5000.00">
+ <div id="ContainerRigheRipartizioniSingoliArticoli_601" class="fattura_riga_div"
+      data-id_fatture_righe="601">
+  <div class="row"><div class="col">paghe marzo <a data-toggle="modal"><i></i></a>
+    <br/><small>5.000,00€</small><br/></div></div>
+  {_manual_part("601_0", "601")}
+  <button class="btn btn-add" data-nuova-chiave="2" data-id_fatture_righe="601"
+    data-id_conti_filter="4001" data-id_fornitori="88"
+    onClick="getHTMLRowRipartizioniSingoliArticoli(this, event);"></button>
+ </div>
+ <button class="btn btn-add" data-id_fornitori="88" data-nuova-chiave="1">pay</button>
+ <input type="hidden" name="Azione" value="salvaform_gestisci_movimenti_passivi_ac">
+ <input type="hidden" name="bAC" value="L">
+ <input type="hidden" name="id_movimenti" value="0">
+ <input type="hidden" name="id_fornitori" value="88">
+ <input type="hidden" name="id_fatture" value="7001">
+ <input type="hidden" name="id_cassetto_scansionati" value="0">
+</form></body></html>"""
+
+# Departments (getSelectRepartiMovimenti, SceltaAI = man) and their accounts.
+MANUAL_DEPARTMENTS = [("20", "Sala"), ("21", "Ricevimento")]
+MANUAL_ACCOUNTS = {"20": [("4001", "Salari")], "21": [("4101", "Salari"), ("4102", "Premi")]}
+MANUAL_FLAGS = {"4001": ("1", "0"), "4101": ("1", "1")}
+
+
+def manual_departments_reply(name: str) -> dict:
+    options = "".join(f'<option value="{v}">{n}</option>' for v, n in MANUAL_DEPARTMENTS)
+    return {
+        "success": "True",
+        "SelectReparti": f'<select name="{name}"><option value="0">Scegli</option>{options}'
+        "</select>",
+        "SelectStrutture": '<select name="s_id_strutture_ripartizione_0_0">'
+        '<option value="5" selected>Hotel</option></select>',
+        "SelectConti": "",
+    }
+
+
+def manual_accounts_reply(department_id: str, name: str) -> dict:
+    options = "".join(
+        f'<option value="{v}">{n}</option>' for v, n in MANUAL_ACCOUNTS.get(department_id, [])
+    )
+    return {"success": True, "SelectConti": f'<select name="{name}">{options}</select>'}
+
+
+def manual_flags_reply(account_id: str) -> dict:
+    fixed, closing = MANUAL_FLAGS.get(account_id, ("0", "0"))
+    return {"success": True, "aConto": {"CostiFissi": fixed, "RipartisciSuChiusura": closing}}
+
+
+def manual_new_part_reply(line_id: str, key_number: str) -> dict:
+    return {
+        "success": "True",
+        "Html": _manual_part(f"{line_id}_{key_number}", line_id),
+        "NuovaChiave": str(int(key_number) + 1),
+    }

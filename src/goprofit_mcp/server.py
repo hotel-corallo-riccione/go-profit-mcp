@@ -18,7 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import allocations, checks, history, invoices, rules, tables
+from . import allocations, checks, history, invoices, manual, rules, tables
 from .client import GoProfitClient, GoProfitError, LoginStatus, parse_json
 from .config import Settings
 from .dashboard import SECTION_KEYS, merge
@@ -92,6 +92,11 @@ Invoices (e-invoices from the Cassetto Fiscale):
 4. Show the user one short table. If writes are on, goprofit_import_invoice with
    use_proposals=True, `lines` only for your changes: first without confirm, then with
    confirm=True after the user agrees. One invoice per call.
+
+Manual cost documents (for example monthly payroll, one per staff supplier and month):
+if writes are on, goprofit_add_manual_cost. Do the preview first and compare it with
+previous_document (same description style, departments and fixed parts). If
+already_entered is not empty, ask the user. Then confirm=True after the user agrees.
 
 Login: GoProfit uses a code sent by email. If a tool says that a code is needed, ask
 the user for the code from the GoProfit email, then call goprofit_login_verify.
@@ -320,6 +325,40 @@ class ImportResult(BaseModel):
     )
     still_to_review: bool | None = Field(
         default=None, description="After import: True if the invoice is still in the list."
+    )
+
+
+class PartInput(BaseModel):
+    department: str = Field(description="Department name, for example 'Camere'.")
+    account: str = Field(
+        description="Account name, for example 'Salari e Stipendi - Non Management'."
+    )
+    amount: float | None = Field(
+        default=None,
+        description="Fixed amount of this part. Leave it out for the part that gets the rest.",
+    )
+
+
+class ManualCostResult(BaseModel):
+    status: Literal["preview", "saved"]
+    supplier: str
+    document: dict[str, Any]
+    period: dict[str, Any]
+    parts: list[dict[str, Any]] | None = Field(
+        description="Department, account and amount of each part. None: GoProfit's usual "
+        "choice for the supplier (see previous_document)."
+    )
+    previous_document: dict[str, Any] | None = Field(
+        default=None, description="The newest document of the supplier, to compare."
+    )
+    already_entered: list[dict[str, Any]] = Field(
+        description="Documents of the supplier that start in the same month. Not empty: "
+        "ask the user before confirm, it can be a double entry."
+    )
+    problems: list[str] = Field(description="Fix these before confirm.")
+    message: str
+    cost_documents: list[dict[str, Any]] | None = Field(
+        default=None, description="After the save: the new cost document in GoProfit."
     )
 
 
@@ -1378,6 +1417,162 @@ def create_server(
                     "message": "Imported. Check the cost document below.",
                     "cost_documents": documents,
                     "still_to_review": any(row.get("id") == invoice_id for row in review.rows),
+                }
+            )
+
+        @mcp.tool(
+            title="GoProfit add manual cost",
+            annotations=ToolAnnotations(
+                read_only_hint=False,
+                destructive_hint=False,
+                idempotent_hint=False,
+                open_world_hint=True,
+            ),
+        )
+        async def goprofit_add_manual_cost(
+            ctx: Context[AppContext],
+            supplier: Annotated[
+                str,
+                Field(description="Supplier name, for example 'Staff Bar'. Part is enough."),
+            ],
+            description: Annotated[
+                str, Field(description="Line text, for example 'stipendi novembre'.")
+            ],
+            amount: Annotated[float, Field(gt=0, description="Net amount (imponibile).")],
+            period_start: Annotated[
+                str,
+                Field(
+                    pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+                    description="First accrual month (competenza), YYYY-MM.",
+                ),
+            ],
+            period_months: Annotated[int, Field(ge=1, le=120, description="Number of months.")] = 1,
+            document_date: Annotated[
+                date | None, Field(description="Document date. Default: today.")
+            ] = None,
+            parts: Annotated[
+                list[PartInput] | None,
+                Field(
+                    description="Department and account. Default: GoProfit's usual choice "
+                    "for the supplier. Two parts: one with a fixed amount, one without "
+                    "amount (it gets the rest)."
+                ),
+            ] = None,
+            draft_id: Annotated[
+                int | None,
+                Field(
+                    description="Only after an error that gives a draft id: save that draft "
+                    "instead of making a new one."
+                ),
+            ] = None,
+            confirm: Annotated[
+                bool,
+                Field(
+                    description="False: preview only, nothing is sent. True: save the "
+                    "document. Use True only after the user agreed to the preview."
+                ),
+            ] = False,
+        ) -> ManualCostResult:
+            """Add a manual cost document (Movimento Passivo - Manuale) with one line.
+
+            Use it for monthly payroll: one document per staff supplier and
+            month. Look at previous_document and do it the same way.
+            Without confirm: shows what will be saved, the previous document of the
+            supplier, and documents already entered for the month. With confirm=True:
+            saves it in GoProfit, then reads the new document back. This changes real
+            data.
+            """
+            context = app(ctx)
+            client = context.client
+            year, month = (int(part) for part in period_start.split("-"))
+            request = manual.ManualRequest(
+                supplier=supplier,
+                description=description,
+                amount=round(amount, 2),
+                document_date=document_date or date.today(),
+                period_start=(year, month),
+                period_months=period_months,
+                parts=[manual.PartRequest(p.department, p.account, p.amount) for p in parts or []],
+            )
+            problems = manual.check_request(request)
+            with tool_errors():
+                found = await manual.find_supplier(client, supplier)
+                request.supplier = found.name
+                lines_page = await manual.open_lines_form(client, found.id)
+                resolved = None
+                if request.parts and not problems:
+                    _, resolved_parts = await manual.resolve_parts(
+                        client,
+                        request,
+                        supplier_id=found.id,
+                        bac=manual.bac_of(lines_page.get("TipoCosto")),
+                    )
+                    resolved = [
+                        {
+                            "department": p.department.name,
+                            "account": p.account.name,
+                            "amount": p.amount,
+                            "kind": "fixed" if p.fixed else "rest",
+                        }
+                        for p in resolved_parts
+                    ]
+                previous = await manual.previous_document(client, found)
+                existing = await manual.existing_documents(client, found, (year, month))
+            result = ManualCostResult(
+                status="preview",
+                supplier=found.name,
+                document={
+                    "date": request.document_date.isoformat(),
+                    "description": description,
+                    "amount": request.amount,
+                },
+                period={"start": period_start, "months": period_months},
+                parts=resolved,
+                previous_document=previous,
+                already_entered=[_compact(row) for row in existing],
+                problems=problems,
+                message="Preview: nothing was sent. Show it to the user. Call again with "
+                "confirm=True after the user agrees.",
+            )
+            if not confirm:
+                return result
+            if problems:
+                raise ToolError("Not saved: " + " ".join(problems))
+
+            with tool_errors():
+                saved = await manual.submit(
+                    client,
+                    request,
+                    found,
+                    lambda entry: append_audit(client.settings.audit_path, entry),
+                    draft_id=draft_id,
+                )
+                costs = await tables.fetch(
+                    client,
+                    tables.COSTS,
+                    filters={"RagioneSociale": found.name},
+                    params={"DataDocumentoDa": request.document_date.isoformat()},
+                    limit=20,
+                )
+            start = f"{year:04d}-{month:02d}"
+            documents = [
+                _compact(row)
+                for row in costs.rows
+                if row.get("supplier") == found.name
+                and row.get("period_start") == start
+                and round(row.get("net_amount") or 0, 2) == request.amount
+                and not any(row.get("id") == old.get("id") for old in existing)
+            ]
+            await _remember(context, documents, found.name)
+            return result.model_copy(
+                update={
+                    "status": "saved",
+                    "parts": saved.parts,
+                    "message": "Saved. Check the cost document below."
+                    if documents
+                    else "Saved, but the new document is not in the list yet. Check it later "
+                    "with goprofit_list_costs.",
+                    "cost_documents": documents,
                 }
             )
 

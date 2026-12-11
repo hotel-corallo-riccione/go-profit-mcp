@@ -447,7 +447,31 @@ async def department_accounts(
 ) -> list[Option]:
     """All accounts of a department, like the page after a department change (manual)."""
     split = line.splits[0]
-    name = f"s_id_conti_ripartizione_{split.key}"
+    return await select_accounts(
+        client,
+        department,
+        key=split.key,
+        line_id=line.line_id,
+        structure_id=form.structure_id,
+        supplier_id=form.supplier_id,
+        cost_revenue=split.cost_revenue,
+        bac=split.bac,
+    )
+
+
+async def select_accounts(
+    client: GoProfitClient,
+    department: Option,
+    *,
+    key: str,
+    line_id: str,
+    structure_id: str,
+    supplier_id: str,
+    cost_revenue: str = "C",
+    bac: str = "A",
+) -> list[Option]:
+    """All accounts of a department (getSelectConti). Changes nothing."""
+    name = f"s_id_conti_ripartizione_{key}"
     response = await client.request(
         "POST",
         HELPERS,
@@ -455,15 +479,15 @@ async def department_accounts(
         data={
             "Azione": "getSelectConti",
             "id_reparti": department.id,
-            "CostoRicavo": split.cost_revenue,
-            "bac": split.bac,
-            "id_strutture": form.structure_id,
+            "CostoRicavo": cost_revenue,
+            "bac": bac,
+            "id_strutture": structure_id,
             "name": name,
             "id": name,
-            "chiave": split.key,
-            "id_fatture_righe": line.line_id,
+            "chiave": key,
+            "id_fatture_righe": line_id,
             "id_conti_filter": "",
-            "id_fornitori": form.supplier_id,
+            "id_fornitori": supplier_id,
         },
     )
     data = parse_json(response)

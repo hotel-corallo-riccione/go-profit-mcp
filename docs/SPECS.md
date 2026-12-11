@@ -23,6 +23,7 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `checks.py` | Data status per month (what is entered) and data checks (documents that look wrong). |
 | `allocations.py` | Cost lines (cost search "Dati Raggruppati"): departments, parameters, summary. |
 | `invoices.py` | Invoice import: classic form, e-invoice view, accounts, preview and form fields. |
+| `manual.py` | Manual cost documents (payroll): supplier, line, draft, parts, save. |
 | `history.py` | Line history (SQLite): read past documents, similar lines, proposals, review. |
 | `rules.py` | Exact rules (`rules.toml`): supplier and e-invoice text → department and account. |
 | `selftest.py` | Read-only check of every endpoint (`goprofit-mcp selftest`). |
@@ -119,6 +120,29 @@ new email for each tool call.
 4. With `confirm=True`: POST of all fields in page order. `success: false` → error with
    the field messages. Then it reads the review list and the cost documents, and adds
    the new document to the line history.
+
+## Manual cost documents
+
+`goprofit_add_manual_cost` makes a "Movimento Passivo - Manuale" with one line, like the
+browser (see `docs/API.md`). Used for monthly payroll.
+
+- Input: supplier (name, no case; part of the name if unique), description, amount
+  (net), `period_start` (`YYYY-MM`), `period_months` (default 1), `document_date`
+  (default today), `parts`.
+- `parts`: none = the supplier's usual department and account (GoProfit's choice). One
+  part = that department and account. Two parts = one with a fixed `amount` and one
+  without (it gets the rest). More parts: not supported.
+- Preview (reads only): the supplier, the resolved parts and amounts, the newest document
+  of the supplier (`previous_document`, with its parts), the documents of the supplier
+  that start in the same month (`already_entered`), problems.
+- `confirm=True`, three writes: the supplier step, the line step (GoProfit makes a draft),
+  then the save of the classic form. Each one goes to the audit log with its `step`.
+  Before the save, the draft is checked: one line, the same amount, the period year in
+  the form. A problem stops before the save. The error gives the draft id.
+- `draft_id`: save an existing draft (made by an earlier call that stopped). Only the
+  save is sent.
+- After the save: the cost list of the supplier from the document date. The new document
+  has the period start and the amount of the request.
 
 ## Line history and review
 
@@ -281,6 +305,7 @@ check fails. It also checks the cost search (one month).
 | `goprofit_review_invoices` | yes | All invoices to review with proposals from GoProfit AI and the line history. |
 | `goprofit_open_invoice` | yes | One invoice: lines, GoProfit choices, missing data, e-invoice notes. |
 | `goprofit_import_invoice` | no | Only when writes are on. Preview, then import with `confirm=True`. |
+| `goprofit_add_manual_cost` | no | Only when writes are on. Manual cost document (payroll). Preview, then `confirm=True`. |
 
 Errors: `GoProfitError` and HTTP errors become `ToolError`, so the model reads the message.
 

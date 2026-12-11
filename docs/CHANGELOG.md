@@ -63,3 +63,7 @@
   option `top` for their length.
 - `goprofit_list_costs`: the document date is now `document_date`, like in the other
   tools.
+- `goprofit_add_manual_cost`: adds a manual cost document, for example the monthly
+  payroll of one department. Can split the amount in a fixed part and a rest. The preview
+  shows the last document of the supplier and documents already entered for the month.
+  Only when writes are on.
