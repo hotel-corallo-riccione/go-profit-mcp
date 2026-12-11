@@ -213,8 +213,10 @@ step after the draft fails, the error gives the draft id, and `draft_id` saves t
 draft. So a second call does not make a second draft. The preview reads only: it
 resolves names with `id_fatture_righe=0`, which GoProfit accepts.
 
-One fixed part and one "rest" part copy how the user splits a payroll between two
-departments in the browser. More parts are rare: do them in the browser.
+Fixed parts and percent parts of the rest copy how the user splits payroll between
+departments in the browser (for example two fixed parts, and the rest 50/50 on two other
+departments). The preview shows the parts of the last document, so the model can copy
+them.
 
 ## D12. Discovery opens read actions only
 

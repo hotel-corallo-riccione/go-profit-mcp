@@ -141,14 +141,29 @@ def test_check_request():
     part = manual.PartRequest
     assert manual.check_request(_request([])) == []
     assert manual.check_request(_request([part("a", "b"), part("c", "d", 30)])) == []
-    assert "exactly one part" in manual.check_request(_request([part("a", "b"), part("c", "d")]))[0]
-    assert (
-        "less than the amount"
-        in manual.check_request(_request([part("a", "b"), part("c", "d", 100)]))[0]
+    shares = [part("a", "b", percent=40), part("c", "d", percent=60), part("e", "f", 5)]
+    assert manual.check_request(_request(shares)) == []
+
+    def first_problem(parts: list[manual.PartRequest]) -> str:
+        return manual.check_request(_request(parts))[0]
+
+    assert "each one a percent" in first_problem([part("a", "b"), part("c", "d")])
+    assert "add up to 100" in first_problem(
+        [part("a", "b", percent=40), part("c", "d", percent=50)]
     )
-    assert "At most two" in manual.check_request(_request([part("a", "b", 1)] * 3))[0]
-    assert "its amount" in manual.check_request(_request([part("a", "b", 99)]))[0]
+    assert "not both" in first_problem([part("a", "b", 5, 50), part("c", "d")])
+    assert "At least one part" in first_problem([part("a", "b", 10), part("c", "d", 20)])
+    assert "less than the amount" in first_problem([part("a", "b"), part("c", "d", 100)])
+    assert "At most 8" in first_problem([part("a", "b")] * 9)
+    assert "its amount" in first_problem([part("a", "b", 99)])
     assert "more than 0" in manual.check_request(_request([], amount=0))[0]
+
+
+def test_rest_amounts_like_the_page():
+    assert manual.rest_amounts(8913.14, [50, 50]) == [4456.57, 4456.57]
+    assert manual.rest_amounts(100.01, [50, 50]) == [50.01, 50.0]
+    assert manual.rest_amounts(100, [33.33, 33.33, 33.34]) == [33.33, 33.33, 33.34]
+    assert manual.rest_amounts(10, [100]) == [10]
 
 
 def test_draft_id_of():
@@ -180,7 +195,13 @@ async def test_preview_sends_nothing(server_for, fake):
     assert data["status"] == "preview" and data["problems"] == []
     assert data["supplier"] == "Personale Sala"
     assert data["parts"] == [
-        {"department": "Sala", "account": "Salari", "amount": 3799.5, "kind": "rest"},
+        {
+            "department": "Sala",
+            "account": "Salari",
+            "amount": 3799.5,
+            "kind": "percent",
+            "percent": 100.0,
+        },
         {"department": "Ricevimento", "account": "Salari", "amount": 1200.5, "kind": "fixed"},
     ]
     assert data["previous_document"]["lines"][0]["description"] == "paghe marzo"
@@ -307,3 +328,37 @@ async def test_names_must_match(server_for, fake):
             {**ARGS, "parts": [{"department": "Bar", "account": "Salari"}]},
         )
     assert bad.is_error and "No department 'Bar'" in bad.content[0].text
+
+
+@pytest.mark.anyio
+async def test_fixed_parts_and_shared_rest(server_for, fake):
+    pages = FakeManual(fake)
+    parts = [
+        {"department": "Ricevimento", "account": "Premi", "amount": 600},
+        {"department": "Sala", "account": "Salari", "percent": 50},
+        {"department": "Ricevimento", "account": "Salari", "amount": 1900},
+        {"department": "Ricevimento", "account": "Salari", "percent": 50},
+    ]
+    async with Client(server_for(tools_on=True, client_writes=True)) as client:
+        result = await client.call_tool(
+            "goprofit_add_manual_cost", {**ARGS, "parts": parts, "confirm": True}
+        )
+    assert not result.is_error, result.content[0].text
+    assert [(p["amount"], p["kind"]) for p in result.structured_content["parts"]] == [
+        (1250.0, "percent"),
+        (1250.0, "percent"),
+        (600.0, "fixed"),
+        (1900.0, "fixed"),
+    ]
+    save = pages.posts[-1]
+    keys = (0, 2, 3, 4)  # The draft part, 2 from the add button, then NuovaChiave.
+
+    def values(name: str) -> list[str | None]:
+        return [save.get(f"{name}_601_{key}") for key in keys]
+
+    assert values("s_id_conti_ripartizione") == ["4001", "4101", "4102", "4101"]
+    assert values("s_UsaPercentuale_ripartizione") == ["1", "1", None, None]
+    assert values("s_Percentuale_ripartizione") == ["50.00", "50.00", "0", "0"]
+    assert values("s_Valore_ripartizione") == ["1250", "1250", "600.00", "1900.00"]
+    names = list(save)
+    assert names.index("s_RipartisciSuChiusura_601_4") < names.index("Azione")

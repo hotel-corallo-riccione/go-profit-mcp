@@ -335,7 +335,12 @@ class PartInput(BaseModel):
     )
     amount: float | None = Field(
         default=None,
-        description="Fixed amount of this part. Leave it out for the part that gets the rest.",
+        description="Fixed amount of this part. Leave it out for parts that share the rest.",
+    )
+    percent: float | None = Field(
+        default=None,
+        description="Share of the rest (what is left after the fixed parts), for example 50. "
+        "Only for parts without amount. Not needed if only one part has no amount.",
     )
 
 
@@ -1454,8 +1459,9 @@ def create_server(
                 list[PartInput] | None,
                 Field(
                     description="Department and account. Default: GoProfit's usual choice "
-                    "for the supplier. Two parts: one with a fixed amount, one without "
-                    "amount (it gets the rest)."
+                    "for the supplier. More parts: parts with a fixed `amount`, and parts "
+                    "without amount that share the rest (`percent`, total 100). Copy the "
+                    "parts of previous_document."
                 ),
             ] = None,
             draft_id: Annotated[
@@ -1492,7 +1498,10 @@ def create_server(
                 document_date=document_date or date.today(),
                 period_start=(year, month),
                 period_months=period_months,
-                parts=[manual.PartRequest(p.department, p.account, p.amount) for p in parts or []],
+                parts=[
+                    manual.PartRequest(p.department, p.account, p.amount, p.percent)
+                    for p in parts or []
+                ],
             )
             problems = manual.check_request(request)
             with tool_errors():
@@ -1507,15 +1516,7 @@ def create_server(
                         supplier_id=found.id,
                         bac=manual.bac_of(lines_page.get("TipoCosto")),
                     )
-                    resolved = [
-                        {
-                            "department": p.department.name,
-                            "account": p.account.name,
-                            "amount": p.amount,
-                            "kind": "fixed" if p.fixed else "rest",
-                        }
-                        for p in resolved_parts
-                    ]
+                    resolved = [manual.describe_part(p) for p in resolved_parts]
                 previous = await manual.previous_document(client, found)
                 existing = await manual.existing_documents(client, found, (year, month))
             result = ManualCostResult(

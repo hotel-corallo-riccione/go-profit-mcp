@@ -331,8 +331,9 @@ for each department) and month, one line, `TipoCosto=L`.
 
 Parts of one line:
 
-- Part with a percent: `s_UsaPercentuale_ripartizione_K=1`, `s_Percentuale_...=100.00`.
-  Its amount is the percent of the rest (line total minus the fixed parts).
+- Part with a percent: `s_UsaPercentuale_ripartizione_K=1`, `s_Percentuale_...` (for
+  example `50.00`). Its amount is the percent of the rest (line total minus the fixed
+  parts). The percents add up to 100.
 - Part with a fixed amount: no `s_UsaPercentuale_...`, `s_Percentuale_...=0`,
   `s_Valore_...` = the amount.
 - GoProfit numbers the parts again when it saves (`_0`, `_1`).

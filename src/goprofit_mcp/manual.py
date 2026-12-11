@@ -12,7 +12,8 @@ The browser flow (see docs/API.md, "Manual cost document"):
    `Azione=salvaform_gestisci_movimenti_passivi_ac`. Only now the cost document exists.
 
 This module makes documents with one line. The line can have more than one part
-(department and account): parts with a fixed amount, and one part that gets the rest.
+(department and account): parts with a fixed amount, and parts that share the rest by
+percent.
 """
 
 from __future__ import annotations
@@ -53,7 +54,8 @@ def draft_url(draft_id: int, supplier_id: int) -> str:
 class PartRequest:
     department: str
     account: str
-    amount: float | None = None  # None: this part gets the rest
+    amount: float | None = None  # fixed amount. None: a share of the rest
+    percent: float | None = None  # share of the rest. None with one rest part: 100
 
 
 @dataclass
@@ -79,7 +81,19 @@ class ResolvedPart:
     department: Option
     account: Option
     amount: float  # the amount of this part
-    fixed: bool  # True: fixed amount. False: the rest (100 % of what is left)
+    fixed: bool  # True: fixed amount. False: a percent of the rest
+    percent: float = 0.0  # share of the rest (parts that are not fixed)
+
+
+MAX_PARTS = 8
+
+
+def rest_percents(parts: list[PartRequest]) -> list[float]:
+    """Percents of the parts without a fixed amount. One such part without a percent: 100."""
+    rest = [p for p in parts if p.amount is None]
+    if len(rest) == 1 and rest[0].percent is None:
+        return [100.0]
+    return [p.percent if p.percent is not None else 0.0 for p in rest]
 
 
 def check_request(request: ManualRequest) -> list[str]:
@@ -92,34 +106,52 @@ def check_request(request: ManualRequest) -> list[str]:
     if request.period_months <= 0:
         problems.append("period_months must be more than 0.")
     parts = request.parts
-    if len(parts) > 2:
-        problems.append("At most two parts are supported. Do this document in the browser.")
-    if len(parts) > 1:
-        rest = [p for p in parts if p.amount is None]
-        if len(rest) != 1:
-            problems.append(
-                "With more than one part, exactly one part has no amount. It gets the rest."
-            )
-        fixed = round(sum(p.amount or 0 for p in parts), 2)
-        if any(p.amount is not None and round(p.amount, 2) <= 0 for p in parts):
-            problems.append("Each part amount must be more than 0.")
-        elif fixed >= round(request.amount, 2):
-            problems.append(
-                f"The fixed parts ({fixed:.2f}) must be less than the amount "
-                f"({request.amount:.2f})."
-            )
-    elif (
-        len(parts) == 1
-        and parts[0].amount is not None
-        and round(parts[0].amount, 2) != round(request.amount, 2)
-    ):
-        problems.append("With one part, its amount must be the document amount.")
+    if not parts:
+        return problems
+    if len(parts) > MAX_PARTS:
+        problems.append(f"At most {MAX_PARTS} parts. Do this document in the browser.")
+    if len(parts) == 1 and parts[0].percent is None:
+        if parts[0].amount is not None and round(parts[0].amount, 2) != round(request.amount, 2):
+            problems.append("With one part, its amount must be the document amount.")
+        return problems
+    if any(p.amount is not None and p.percent is not None for p in parts):
+        problems.append("A part has an amount or a percent, not both.")
+    if any(p.amount is not None and round(p.amount, 2) <= 0 for p in parts):
+        problems.append("Each part amount must be more than 0.")
+    if any(p.percent is not None and p.percent <= 0 for p in parts):
+        problems.append("Each part percent must be more than 0.")
+    rest = [p for p in parts if p.amount is None]
+    if not rest:
+        problems.append("At least one part has no amount: it gets the rest.")
+    elif len(rest) > 1 and any(p.percent is None for p in rest):
+        problems.append("With more than one part without amount, give each one a percent.")
+    elif round(sum(rest_percents(parts)), 6) != 100:
+        problems.append("The percents of the parts without amount must add up to 100.")
+    fixed = round(sum(p.amount or 0 for p in parts), 2)
+    if rest and fixed >= round(request.amount, 2):
+        problems.append(
+            f"The fixed parts ({fixed:.2f}) must be less than the amount ({request.amount:.2f})."
+        )
     return problems
 
 
-def part_amounts(total: float, fixed: list[float]) -> float:
-    """Amount of the part that gets the rest, like sRicalcolaRipartizioniPerCentiDiCosto."""
-    return round(total - sum(fixed), 2)
+def rest_amounts(rest: float, percents: list[float]) -> list[float]:
+    """Amounts of the percent parts, like sRicalcolaRipartizioniPerCentiDiCosto.
+
+    Each part: rest / 100 * percent, rounded to cents, not more than what is left. The
+    last part gets the difference of the rounding.
+    """
+    result: list[float] = []
+    done = 0.0
+    for percent in percents:
+        part = round(rest / 100 * percent, 2)
+        if (rest >= 0 and done + part > rest) or (rest < 0 and done + part < rest):
+            part = round(rest - done, 2)
+        done = round(done + part, 2)
+        result.append(part)
+    if result and any(percents) and done != round(rest, 2):
+        result[-1] = round(result[-1] + rest - done, 2)
+    return result
 
 
 # --------------------------------------------------------------------- lookups
@@ -214,16 +246,26 @@ async def resolve_parts(
 ) -> tuple[str, list[ResolvedPart]]:
     """Find the department and account of each part by name. Changes nothing.
 
-    The part that gets the rest comes first, like documents made in the browser.
+    The percent parts come first (the first one uses the part that the draft has), then
+    the fixed parts. The order of the request stays in each group.
     """
     structure_id, options = await departments(
         client, supplier_id, bac=bac, structure_id=structure_id, line_id=line_id, key=key
     )
     accounts: dict[str, list[Option]] = {}
-    fixed = [p.amount for p in request.parts if p.amount is not None and len(request.parts) > 1]
-    rest = part_amounts(request.amount, [float(a) for a in fixed])
+    parts = request.parts
+    if len(parts) == 1:
+        parts = [PartRequest(parts[0].department, parts[0].account)]
+    fixed_total = sum(round(p.amount, 2) for p in parts if p.amount is not None)
+    shares = iter(
+        zip(
+            rest_percents(parts),
+            rest_amounts(round(request.amount - fixed_total, 2), rest_percents(parts)),
+            strict=True,
+        )
+    )
     resolved: list[ResolvedPart] = []
-    for part in request.parts:
+    for part in parts:
         department = find_option(options, part.department, "department")
         if department.id not in accounts:
             accounts[department.id] = await invoices.select_accounts(
@@ -238,10 +280,11 @@ async def resolve_parts(
         account = find_option(
             accounts[department.id], part.account, f"account in '{department.name}'"
         )
-        is_fixed = part.amount is not None and len(request.parts) > 1
-        resolved.append(
-            ResolvedPart(department, account, round(part.amount, 2) if is_fixed else rest, is_fixed)
-        )
+        if part.amount is not None:
+            resolved.append(ResolvedPart(department, account, round(part.amount, 2), True))
+        else:
+            percent, value = next(shares)
+            resolved.append(ResolvedPart(department, account, value, False, percent))
     resolved.sort(key=lambda part: part.fixed)
     return structure_id, resolved
 
@@ -291,14 +334,15 @@ async def previous_document(client: GoProfitClient, supplier: Supplier) -> dict[
             if split.department is None or split.account is None:
                 continue
             fixed = form.fields.get(f"s_UsaPercentuale_ripartizione_{split.key}") != "1"
-            parts.append(
-                {
-                    "department": split.department.name,
-                    "account": split.account.name,
-                    "amount": amount(form.fields.get(f"s_Valore_ripartizione_{split.key}")),
-                    "kind": "fixed" if fixed else "rest",
-                }
-            )
+            item: dict[str, Any] = {
+                "department": split.department.name,
+                "account": split.account.name,
+                "amount": amount(form.fields.get(f"s_Valore_ripartizione_{split.key}")),
+                "kind": "fixed" if fixed else "percent",
+            }
+            if not fixed:
+                item["percent"] = split.percent
+            parts.append(item)
         lines.append({"description": line.description, "amount": line.net_amount, "parts": parts})
     return {
         "id": row["id"],
@@ -356,21 +400,25 @@ async def open_draft(
     return form, response.text
 
 
+def first_new_key(page: str | None, line_id: str) -> str:
+    """`data-nuova-chiave` of the add button of the line: the key of the next new part."""
+    if page is not None:
+        button = html.soup(page).find(
+            "button", attrs={"data-id_fatture_righe": line_id, "data-nuova-chiave": True}
+        )
+        if button is not None:
+            return str(button["data-nuova-chiave"])
+    return "1"
+
+
 async def new_part_fields(
-    client: GoProfitClient, form: InvoiceForm, line: invoices.Line, page: str | None = None
-) -> tuple[str, list[tuple[str, str]]]:
+    client: GoProfitClient, form: InvoiceForm, line: invoices.Line, key_number: str
+) -> tuple[str, list[tuple[str, str]], str]:
     """Fields of one more part of a line (getHTMLRowRipartizioniSingoliArticoli).
 
-    The key comes from the add button of the line (`data-nuova-chiave`), like the page.
-    Changes nothing: GoProfit only sends the HTML of the new part.
+    Returns the key, the fields and the key number of the part after it (`NuovaChiave`),
+    like the page. Changes nothing: GoProfit only sends the HTML of the new part.
     """
-    key_number = "1"
-    if page is not None:
-        container = html.soup(page).find(
-            "button", attrs={"data-id_fatture_righe": line.line_id, "data-nuova-chiave": True}
-        )
-        if container is not None:
-            key_number = str(container["data-nuova-chiave"])
     first = line.splits[0]
     response = await client.request(
         "POST",
@@ -393,7 +441,10 @@ async def new_part_fields(
     key = f"{line.line_id}_{key_number}"
     if not any(name == f"s_id_conti_ripartizione_{key}" for name, _ in fields):
         raise GoProfitError("The new part from GoProfit has unknown fields.")
-    return key, fields
+    following = str(data.get("NuovaChiave") or "")
+    if not following.isdigit():
+        following = str(int(key_number) + 1)
+    return key, fields, following
 
 
 @dataclass
@@ -447,14 +498,17 @@ async def prepare_save(
             raise GoProfitError(
                 "GoProfit has no department and account for this supplier. Give `parts`."
             )
-        parts = [ResolvedPart(first.department, first.account, round(request.amount, 2), False)]
+        parts = [
+            ResolvedPart(first.department, first.account, round(request.amount, 2), False, 100.0)
+        ]
 
-    if len(parts) > 2:
-        raise GoProfitError("At most two parts are supported.")
+    if len(parts) > MAX_PARTS:
+        raise GoProfitError(f"At most {MAX_PARTS} parts.")
     keys = [first.key]
     insert_at = max(i for i, name in enumerate(order) if name.endswith(f"_{first.key}")) + 1
+    key_number = first_new_key(page, line.line_id)
     for _ in parts[1:]:
-        key, new_fields = await new_part_fields(client, form, line, page)
+        key, new_fields, key_number = await new_part_fields(client, form, line, key_number)
         if key in keys or f"s_id_conti_ripartizione_{key}" in fields:
             raise GoProfitError(f"The new part key {key} is already in the form.")
         for name, value in new_fields:
@@ -485,16 +539,9 @@ async def prepare_save(
             fields[f"s_Valore_ripartizione_{key}"] = f"{part.amount:.2f}"
         else:
             fields[f"s_UsaPercentuale_ripartizione_{key}"] = "1"
-            fields[f"s_Percentuale_ripartizione_{key}"] = "100.00"
+            fields[f"s_Percentuale_ripartizione_{key}"] = f"{part.percent:.2f}"
             fields[f"s_Valore_ripartizione_{key}"] = js_number(part.amount)
-        summary.append(
-            {
-                "department": part.department.name,
-                "account": part.account.name,
-                "amount": part.amount,
-                "kind": "fixed" if part.fixed else "rest",
-            }
-        )
+        summary.append(describe_part(part))
 
     if round(sum(p.amount for p in parts), 2) != round(request.amount, 2):
         problems.append("The parts do not add up to the amount.")
@@ -606,3 +653,15 @@ async def submit(
         client, prepared.fields, audit, {**entry, "step": "save", "changes": changes}
     )
     return Saved(draft_id=draft_id, parts=prepared.parts, reply=reply)
+
+
+def describe_part(part: ResolvedPart) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "department": part.department.name,
+        "account": part.account.name,
+        "amount": part.amount,
+        "kind": "fixed" if part.fixed else "percent",
+    }
+    if not part.fixed:
+        result["percent"] = part.percent
+    return result

@@ -130,8 +130,13 @@ browser (see `docs/API.md`). Used for monthly payroll.
   (net), `period_start` (`YYYY-MM`), `period_months` (default 1), `document_date`
   (default today), `parts`.
 - `parts`: none = the supplier's usual department and account (GoProfit's choice). One
-  part = that department and account. Two parts = one with a fixed `amount` and one
-  without (it gets the rest). More parts: not supported.
+  part = that department and account. More parts (at most 8): parts with a fixed
+  `amount`, and parts without amount that share the rest by `percent` (total 100; one
+  such part alone gets 100). The percent amounts are computed like the page: rounded to
+  cents, the last one gets the rounding difference.
+- Order in the form: the percent parts first (the first one uses the part of the draft),
+  then the fixed parts. Each new part comes from `getHTMLRowRipartizioniSingoliArticoli`:
+  the first key from the add button, the next ones from `NuovaChiave`.
 - Preview (reads only): the supplier, the resolved parts and amounts, the newest document
   of the supplier (`previous_document`, with its parts), the documents of the supplier
   that start in the same month (`already_entered`), problems.
