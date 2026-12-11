@@ -114,7 +114,11 @@ def parse_options(page: str) -> ReportOptions:
     doc = html.soup(page)
     form = doc.find("form", id="reportfiltra")
     if form is None:
-        raise GoProfitError("The GoProfit report page has no filter form. The page changed.")
+        title = doc.title.get_text(" ", strip=True) if doc.title else ""
+        raise GoProfitError(
+            f"The GoProfit report page has no filter form (page title: {title!r}). "
+            "Try again. If it fails again, the page changed."
+        )
 
     select = form.find("select", attrs={"name": "id_report_pivot"})
     reports = {
@@ -371,8 +375,11 @@ class Reports:
     async def options(self) -> ReportOptions:
         if self._options and self._fresh(self._options[0]):
             return self._options[1]
-        page = await self.client.get(REPORT_PAGE)
-        options = parse_options(page.text)
+        try:
+            options = parse_options((await self.client.get(REPORT_PAGE)).text)
+        except GoProfitError:
+            # GoProfit can send another page one time, for example after a login.
+            options = parse_options((await self.client.get(REPORT_PAGE)).text)
         self._options = (time.monotonic(), options)
         return options
 

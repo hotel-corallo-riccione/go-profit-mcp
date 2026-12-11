@@ -39,7 +39,7 @@ Reply fields:
 | Field | Meaning |
 | --- | --- |
 | `success` | `true` or `false`. |
-| `dest_url` | URL-encoded page to open. Present means logged in. |
+| `dest_url` | URL-encoded page to open. Present means logged in. Open it: before that, the first request of the new session can get a wrong page (seen: `/gest/report.php` without the filter form). Seen value: `/login`. |
 | `div_mostrare`, `div_nascondere` | Element ids to show or hide. `div_login_codice` = 2FA step. `div_updatepass` = password expired. |
 | `parametri_settare` | Element id to value. Ids, not field names (for example `CodiceDevice_2factor`). |
 | `messaggio_errore`, `DivMostrare` | Error text (can contain HTML) and the alert element id. |
@@ -71,8 +71,8 @@ Parameters added to the data URL:
 
 | Parameter | Use |
 | --- | --- |
-| `offset`, `limit` | Paging. |
-| `sort`, `order` | Column name and `asc`/`desc`. Without `sort` the order changes between calls. |
+| `offset`, `limit` | Paging. A large `limit` works (tested: some thousand rows in one request, 2 s). |
+| `sort`, `order` | Column name and `asc`/`desc`. Without `sort` the order changes between calls. Rows with the same sort value also change order, so pages can overlap and skip rows (tested: revenue of one year sorted by `Anno` lost some rows). An unknown column is ignored. |
 | `search` | Text in many columns. **Sticky per session:** the server keeps the last value per table and writes it into the list page (`data-search-text`). Without a `search` parameter, the saved value is used. Other sessions (the user's browser) do not see it (tested). |
 | `filter` | JSON `{"Column": "text"}`. Substring match. Not sticky. |
 

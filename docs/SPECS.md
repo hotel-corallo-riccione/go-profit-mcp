@@ -63,6 +63,8 @@ See `docs/API.md` for the request fields.
    - `success: false`: error with `messaggio_errore` as plain text.
 3. `POST` the same endpoint with `Azione=login_2factor`, the saved fields and `2factcode`.
    `dest_url` in the reply: logged in.
+4. `GET dest_url`, like the browser. Without it, the first request of the new session
+   gets a wrong page (no report form, HTML instead of JSON).
 
 A pending code is used again for `GOPROFIT_CODE_RESEND_AFTER` seconds. This prevents a
 new email for each tool call.
@@ -167,11 +169,20 @@ percent), `suppliers` (last listing time, document ids).
   The user's browser has its own session and does not see it.
 - Rows are converted to English keys, numbers, ISO dates and plain text. Empty values are
   left out of the tool result.
+- The date of a cost document is `document_date` in all tools. Manual documents have no
+  `document_number`.
 - Cost rows also have `period_start` (`YYYY-MM`) and `period_months`, read from the period
   text (`da Inizio Ottobre 2026 per 1.0 Mesi`, `... per 5 Anni`, `Dal dd/mm/yyyy al
   dd/mm/yyyy`). `Impostata per Singoli Articoli` (each line has its own period) gives no
   values.
-- `fetch_all` gets all pages (200 rows each) for summaries. Limit: 5000 rows.
+- Paging is not stable. When many rows have the same value in the sort column (for
+  example the year), the order changes between requests, so pages overlap and some rows
+  are on no page. A sort on an unknown column is ignored, so a unique sort is not
+  possible for all lists.
+- `fetch_all` (for summaries) gets all rows in one request (`limit` = max + 1). Limit:
+  20000 rows. Error if GoProfit sends fewer rows than its `total`.
+- A list request that gets HTML instead of JSON is sent again one time. The report form
+  too.
 - A result that is only one page has a `note`: do not add up these rows. Tools that the
   model uses for totals have `summarize=True` (costs, revenue, cost lines).
 
@@ -181,7 +192,9 @@ percent), `suppliers` (last listing time, document ids).
   start month, months), departments (names from the search form, resolved to
   `id_reparti_<id>`), and filters on account, supplier, document number, plus `search`.
 - Default sort: value ascending, so the biggest costs come first (costs are negative).
-- `summarize=True`: totals by month, department, account and supplier (top 25).
+- `summarize=True`: totals by month, department, account and supplier. The totals use
+  all lines. The department, account and supplier lists have the `top` biggest items
+  (default 25), then one `other` item, so each list adds up to the total.
 
 ## Reports
 

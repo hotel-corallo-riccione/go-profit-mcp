@@ -57,3 +57,9 @@
   - Exact rules (`rules.toml`): for example the meter number of a utility bill gives the
     account. The server applies them by itself.
 - README: set up for pi, Claude Code and Claude Desktop.
+- Summaries get all rows in one request (max 20000) and stop with an error if rows are
+  missing.
+- Summary lists of accounts, suppliers and departments end with an `other` item. New
+  option `top` for their length.
+- `goprofit_list_costs`: the document date is now `document_date`, like in the other
+  tools.

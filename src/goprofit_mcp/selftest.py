@@ -17,7 +17,7 @@ from .client import GoProfitClient
 from .reports import SUMMARY_LABEL, ReportRequest, Reports
 
 REQUIRED_FIELDS = {
-    "costs": ("id", "date", "supplier", "net_amount"),
+    "costs": ("id", "document_date", "supplier", "net_amount"),
     "revenue": ("year", "month", "net_amount"),
     "occupancy": ("year", "month", "metric", "value"),
     "suppliers": ("id", "name"),

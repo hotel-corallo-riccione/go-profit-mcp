@@ -70,7 +70,7 @@ def cost(n, supplier="Fornitore Uno", number=None, day="2026-05-10", start="2026
          amount=100.0, kind="Fattura"):  # fmt: skip
     return {
         "id": n,
-        "date": day,
+        "document_date": day,
         "supplier": supplier,
         "vat_id": None,
         "document_number": number,

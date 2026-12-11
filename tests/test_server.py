@@ -185,7 +185,7 @@ async def test_revenue_summary(mcp_client, fake):
     assert data["entries"] == 3 and data["net_amount"] == 1510.5
     assert data["by_month"] == {"2026-01": 1500.5, "2026-03": 10.0}
     assert data["by_department"] == {"Bar": 500.5, "Camere": 1010.0}
-    assert seen[0].url.params["limit"] == "200"
+    assert seen[0].url.params["limit"] == "20001"  # All rows in one request.
 
 
 async def test_summarize_costs_tool(mcp_client, fake):
@@ -280,14 +280,24 @@ async def test_check_data_tool(mcp_client, fake):
 
 def test_summarize_costs_groups():
     rows = [
-        {"date": "2026-01-05", "supplier": "A", "cost_type": "x", "net_amount": 10.0,
+        {"document_date": "2026-01-05", "supplier": "A", "cost_type": "x", "net_amount": 10.0,
          "total_amount": 12.2},
-        {"date": "2026-01-20", "supplier": "B", "cost_type": "x", "net_amount": 5.0,
+        {"document_date": "2026-01-20", "supplier": "B", "cost_type": "x", "net_amount": 5.0,
          "total_amount": None},
     ]  # fmt: skip
     summary = summarize_costs(rows)
     assert summary.by_month["2026-01"] == {"documents": 2, "net_amount": 15.0, "total_amount": 12.2}
     assert summary.top_suppliers[0]["supplier"] == "A"
+    assert summary.note is None
+
+    cut = summarize_costs(rows, top=1)
+    assert cut.top_suppliers[1] == {
+        "supplier": "other (1 suppliers)",
+        "documents": 1,
+        "net_amount": 5.0,
+        "total_amount": 0,
+    }
+    assert "1 biggest of 2 suppliers" in cut.note
 
 
 async def test_keep_alive_loop(make_client, fake):

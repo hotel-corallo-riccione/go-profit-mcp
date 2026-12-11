@@ -236,3 +236,23 @@ async def test_reports_refused_filters(make_client, fake: FakeGoProfit):
     FakeReports(fake, reply={"success": False, "fields": {"meseda": "Scegli <b>il mese</b>"}})
     with pytest.raises(GoProfitError, match="refused the report filters: Scegli il mese"):
         await Reports(make_client()).run(ReportRequest(year=2026))
+
+
+@pytest.mark.anyio
+async def test_report_form_is_tried_again(make_client, fake: FakeGoProfit):
+    """GoProfit can send another page one time, for example after a login."""
+    fake.two_factor = False
+    pages = ["<html><title>GoProfit</title></html>", REPORT_FORM]
+    fake.routes["/gest/report.php"] = lambda request: httpx2.Response(200, html=pages.pop(0))
+    options = await Reports(make_client()).options()
+    assert options.years == [2025, 2026]
+
+
+@pytest.mark.anyio
+async def test_report_form_missing_two_times(make_client, fake: FakeGoProfit):
+    fake.two_factor = False
+    fake.routes["/gest/report.php"] = lambda request: httpx2.Response(
+        200, html="<html><title>Avviso</title></html>"
+    )
+    with pytest.raises(GoProfitError, match="no filter form \\(page title: 'Avviso'\\)"):
+        await Reports(make_client()).options()

@@ -65,3 +65,16 @@ def test_summarize():
     assert result["value"] == -180.0
     assert result["by_month"] == {"2026-03": -130.0, "2026-04": -50.0}
     assert result["by_account"][0] == {"name": "Alimenti -> Pesce", "value": -150.0}
+
+
+def test_summarize_shows_the_rest_as_other():
+    lines = [COST_LINES.convert(cost_line(n, f"Conto {n}", f"-{n},00")) for n in range(1, 6)]
+    result = summarize(lines, top=2)
+    assert result["by_account"] == [
+        {"name": "Conto 5", "value": -5.0},
+        {"name": "Conto 4", "value": -4.0},
+        {"name": "other (3 accounts)", "value": -6.0},
+    ]
+    assert sum(item["value"] for item in result["by_account"]) == result["value"]
+    assert "5 accounts" in result["note"]
+    assert "note" not in summarize(lines)

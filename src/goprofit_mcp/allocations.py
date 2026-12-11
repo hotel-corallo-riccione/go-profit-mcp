@@ -91,7 +91,11 @@ def search_params(
 
 
 def summarize(lines: list[dict[str, Any]], top: int = 25) -> dict[str, Any]:
-    """Totals of cost lines by account, department, supplier and month."""
+    """Totals of cost lines by account, department, supplier and month.
+
+    The department, account and supplier lists have the `top` biggest items. The rest is
+    one 'other' item, so each list adds up to the total value.
+    """
 
     def group(key: str) -> dict[str, float]:
         totals: dict[str, float] = defaultdict(float)
@@ -99,19 +103,36 @@ def summarize(lines: list[dict[str, Any]], top: int = 25) -> dict[str, Any]:
             totals[line.get(key) or "unknown"] += line.get("value") or 0
         return totals
 
-    def biggest(totals: dict[str, float]) -> list[dict[str, Any]]:
-        ordered = sorted(totals.items(), key=lambda item: item[1])[:top]  # Costs < 0.
-        return [{"name": name, "value": round(value, 2)} for name, value in ordered]
+    cut: list[str] = []
 
-    return {
+    def biggest(totals: dict[str, float], kind: str) -> list[dict[str, Any]]:
+        ordered = sorted(totals.items(), key=lambda item: item[1])  # Costs < 0.
+        result = [{"name": name, "value": round(value, 2)} for name, value in ordered[:top]]
+        rest = ordered[top:]
+        if rest:
+            cut.append(f"{len(ordered)} {kind}")
+            other = round(sum(value for _, value in rest), 2)
+            result.append({"name": f"other ({len(rest)} {kind})", "value": other})
+        return result
+
+    by_department = biggest(group("department"), "departments")
+    by_account = biggest(group("account"), "accounts")
+    by_supplier = biggest(group("supplier"), "suppliers")
+    result: dict[str, Any] = {
         "lines": len(lines),
         "documents": len({line.get("document_id") for line in lines}),
         "value": round(sum(line.get("value") or 0 for line in lines), 2),
         "by_month": {k: round(v, 2) for k, v in sorted(group("month").items())},
-        "by_department": biggest(group("department")),
-        "by_account": biggest(group("account")),
-        "by_supplier": biggest(group("supplier")),
+        "by_department": by_department,
+        "by_account": by_account,
+        "by_supplier": by_supplier,
     }
+    if cut:
+        result["note"] = (
+            f"Lists show the {top} biggest items, then one 'other' item. There are "
+            f"{', '.join(cut)}. Use a bigger top for more."
+        )
+    return result
 
 
 async def load_departments(client: GoProfitClient) -> dict[str, str]:

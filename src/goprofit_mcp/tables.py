@@ -6,6 +6,11 @@ and accepts: search, filter (JSON, substring match per column), sort, order, off
 GoProfit saves the last `search` of each table in the session (not for the user: a test
 showed that the browser of the same user does not see it). Without a `search` parameter,
 the saved value is used. So we always send every parameter, also an empty search.
+
+Paging is not stable: when many rows have the same value in the sort column (for example
+the year), the server can give them in a different order on each request. Then pages
+overlap and some rows are on no page. A sort on an unknown column is ignored. So
+`fetch_all` gets all rows in one request (the server accepts a large `limit`).
 """
 
 from __future__ import annotations
@@ -27,7 +32,8 @@ from .parse import (
     text,
 )
 
-MAX_LIMIT = 200
+MAX_LIMIT = 200  # Rows per page for the list tools.
+RETRIES_ON_HTML = 1  # GoProfit can send an HTML page instead of JSON one time.
 
 Row = dict[str, Any]
 
@@ -66,16 +72,50 @@ async def fetch(
     params: Mapping[str, str] | None = None,
 ) -> Page:
     """Get one page of a list. `filters` and `sort` use GoProfit column names."""
+    return await _fetch(
+        client,
+        table,
+        search=search,
+        filters=filters,
+        sort=sort,
+        descending=descending,
+        offset=offset,
+        limit=min(max(limit, 1), MAX_LIMIT),
+        params=params,
+    )
+
+
+async def _fetch(
+    client: GoProfitClient,
+    table: Table,
+    *,
+    search: str,
+    filters: Mapping[str, str] | None,
+    sort: str | None,
+    descending: bool,
+    offset: int,
+    limit: int,
+    params: Mapping[str, str] | None,
+) -> Page:
     query = {
         "search": search,
         "filter": json.dumps({k: v for k, v in (filters or {}).items() if v}),
         "sort": sort or table.default_sort,
         "order": "desc" if descending else "asc",
         "offset": str(max(offset, 0)),
-        "limit": str(min(max(limit, 1), MAX_LIMIT)),
+        "limit": str(limit),
         **(params or {}),
     }
-    data = parse_json(await client.get(table.data_url, ajax=True, params=query))
+    attempt = 0
+    while True:
+        response = await client.get(table.data_url, ajax=True, params=query)
+        try:
+            data = parse_json(response)
+            break
+        except GoProfitError:
+            if attempt >= RETRIES_ON_HTML:
+                raise
+            attempt += 1
     rows = data.get("rows")
     if not isinstance(rows, list):
         raise GoProfitError(f"GoProfit list '{table.name}' sent no rows.")
@@ -86,28 +126,49 @@ async def fetch(
     )
 
 
-async def fetch_all(client: GoProfitClient, table: Table, *, max_rows: int, **kwargs: Any) -> Page:
-    """Get every matching row, in pages. Error if more than max_rows match."""
-    rows: list[Row] = []
-    seen: set[Any] = set()
-    first = await fetch(client, table, offset=0, limit=MAX_LIMIT, **kwargs)
-    if first.total > max_rows:
+async def fetch_all(
+    client: GoProfitClient,
+    table: Table,
+    *,
+    max_rows: int,
+    search: str = "",
+    filters: Mapping[str, str] | None = None,
+    sort: str | None = None,
+    descending: bool = True,
+    params: Mapping[str, str] | None = None,
+) -> Page:
+    """Get every matching row in one request (no paging, see the module notes).
+
+    Error if more than max_rows match, or if GoProfit sends fewer rows than its total.
+    """
+    page = await _fetch(
+        client,
+        table,
+        search=search,
+        filters=filters,
+        sort=sort,
+        descending=descending,
+        offset=0,
+        limit=max_rows + 1,
+        params=params,
+    )
+    if page.total > max_rows:
         raise GoProfitError(
-            f"{first.total} rows match. The limit for a summary is {max_rows}. "
+            f"{page.total} rows match. The limit for a summary is {max_rows}. "
             "Use more filters (for example a shorter date range)."
         )
-    page = first
-    while True:
-        for row in page.rows:
-            key = row.get("id") or id(row)
-            if key not in seen:
-                seen.add(key)
-                rows.append(row)
-        next_offset = page.offset + len(page.rows)
-        if not page.rows or next_offset >= first.total:
-            break
-        page = await fetch(client, table, offset=next_offset, limit=MAX_LIMIT, **kwargs)
-    return Page(total=first.total, offset=0, rows=rows)
+    if len(page.rows) != page.total:
+        raise GoProfitError(
+            f"GoProfit sent {len(page.rows)} of {page.total} rows. The total would be wrong. "
+            "Try again, or use more filters."
+        )
+    rows, seen = [], set()
+    for row in page.rows:  # A document must count one time.
+        key = row.get("id")
+        if key is None or key not in seen:
+            seen.add(key)
+            rows.append(row)
+    return Page(total=page.total, offset=0, rows=rows)
 
 
 # ------------------------------------------------------------------ converters
@@ -130,7 +191,7 @@ def _cost(row: Row) -> Row:
     period_start, period_months = parse_period(row.get("Periodo"))
     return {
         "id": find_id(actions, "id_movimenti"),
-        "date": date_iso(row.get("DataMovimento")),
+        "document_date": date_iso(row.get("DataMovimento")),
         "supplier": text(row.get("RagioneSociale")),
         "vat_id": text(row.get("CodiceEconomicoFornitore")),
         "cost_type": text(row.get("TipoCosto")),

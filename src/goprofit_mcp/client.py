@@ -289,7 +289,7 @@ class GoProfitClient:
         self._raise_if_failed(data)
 
         if data.get("dest_url"):
-            self._finish_login(data["dest_url"])
+            await self._finish_login(data["dest_url"])
             return LoginStatus.LOGGED_IN
 
         shown = data.get("div_mostrare") or []
@@ -330,7 +330,7 @@ class GoProfitClient:
         self._raise_if_failed(data)
         if not data.get("dest_url"):
             raise GoProfitError(f"Unknown code reply from GoProfit. Keys: {sorted(data)}")
-        self._finish_login(data["dest_url"])
+        await self._finish_login(data["dest_url"])
         return LoginStatus.LOGGED_IN
 
     def _raise_if_failed(self, data: dict[str, Any]) -> None:
@@ -341,10 +341,17 @@ class GoProfitClient:
             f"GoProfit refused the login: {html.text(str(message)) or 'no reason given'}"
         )
 
-    def _finish_login(self, dest_url: str) -> None:
+    async def _finish_login(self, dest_url: str) -> None:
         self._state.home_url = urljoin(self.settings.base_url + "/", unquote_plus(dest_url))
         self._state.logged_in_at = time.time()
         self._state.pending_2fa = None
+        # The browser opens dest_url after the login. Without it, GoProfit sends a wrong
+        # page for the first request of the new session (no report form, HTML instead of
+        # JSON). A GET, so it is safe.
+        try:
+            await self._http.get(self._state.home_url)
+        except httpx2.HTTPError as error:
+            log.warning("Could not open the GoProfit start page after login: %s", error)
         self._save()
         log.info("Logged in to GoProfit")
 

@@ -189,6 +189,22 @@ about them, and the history cannot learn them (all meters have the same line tex
 Free text rules stay in `rules.md` for the model. Checked on one year of utility
 invoices before the first use.
 
+## D27. Summaries get all rows in one request
+
+GoProfit paging is not stable when rows have the same sort value. In a test, the revenue
+summary of one year missed some rows, and one month showed a small part of its real
+value. A sort on a
+unique id is not possible for all lists (unknown columns are ignored). GoProfit accepts a
+large `limit`, so `fetch_all` sends one request and checks the count against `total`.
+Lists with `offset` keep the problem; their `note` says so.
+
+## D28. Summaries show the rest as "other"
+
+Summary lists (accounts, suppliers, departments) were cut to the top 25 without a note,
+so the model took them as complete. Now each cut list ends with one `other` item, the
+lists add up to the total, and a `note` says how many items there are. `top` sets the
+length.
+
 ## D12. Discovery opens read actions only
 
 Some deletes are GET links. `discover` opens a link with an `Azione` only if the action

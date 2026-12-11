@@ -69,13 +69,39 @@ async def test_search_is_always_sent(client, fake):
     assert [r.url.params["search"] for r in seen] == ["Uno", ""]
 
 
-async def test_fetch_all_pages(client, fake):
+async def test_fetch_all_one_request(client, fake):
+    """Paging is not stable on GoProfit, so all rows come in one request."""
     rows = [cost_row(n) for n in range(1, 451)]
     seen = serve_rows(fake, rows)
     page = await tables.fetch_all(client, tables.COSTS, max_rows=1000, search="Uno")
     assert len(page.rows) == 450
-    assert [r.url.params["offset"] for r in seen] == ["0", "200", "400"]
-    assert [r.url.params["search"] for r in seen] == ["Uno", "Uno", "Uno"]
+    assert [(r.url.params["offset"], r.url.params["limit"]) for r in seen] == [("0", "1001")]
+    assert seen[0].url.params["search"] == "Uno"
+
+
+async def test_fetch_all_missing_rows_is_an_error(client, fake):
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"total": 3, "rows": [cost_row(1), cost_row(2)]})
+
+    fake.routes[COSTS_PATH] = handler
+    with pytest.raises(GoProfitError, match="sent 2 of 3 rows"):
+        await tables.fetch_all(client, tables.COSTS, max_rows=10)
+
+
+async def test_html_instead_of_json_is_tried_again(client, fake):
+    replies = [
+        httpx2.Response(200, html="<html><title>GoProfit</title></html>"),
+        httpx2.Response(200, json={"total": 1, "rows": [cost_row(1)]}),
+    ]
+    fake.routes[COSTS_PATH] = lambda request: replies.pop(0)
+    page = await tables.fetch(client, tables.COSTS)
+    assert page.rows[0]["id"] == 1
+
+
+async def test_html_two_times_is_an_error(client, fake):
+    fake.routes[COSTS_PATH] = lambda request: httpx2.Response(200, html="<html></html>")
+    with pytest.raises(GoProfitError, match="not JSON"):
+        await tables.fetch(client, tables.COSTS)
 
 
 async def test_fetch_all_limit(client, fake):
@@ -94,7 +120,7 @@ def test_cost_converter():
     row = tables.COSTS.convert(cost_row(42))
     assert row == {
         "id": 42,
-        "date": "2026-03-15",
+        "document_date": "2026-03-15",
         "supplier": "Fornitore Uno",
         "vat_id": "01234567890",
         "cost_type": "Altri Costi",

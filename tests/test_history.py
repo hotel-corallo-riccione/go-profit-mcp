@@ -151,8 +151,8 @@ def test_store(tmp_path):
     store = HistoryStore(tmp_path / "h.sqlite")
     assert stat.S_IMODE((tmp_path / "h.sqlite").stat().st_mode) == 0o600
     rows = [
-        {"id": 1, "date": "2026-01-10", "document_number": "A", "period_months": 1},
-        {"id": 2, "date": "2026-03-10", "document_number": "B", "period_months": 1},
+        {"id": 1, "document_date": "2026-01-10", "document_number": "A", "period_months": 1},
+        {"id": 2, "document_date": "2026-03-10", "document_number": "B", "period_months": 1},
     ]
     assert store.save_listing(SUPPLIER, rows) == [1, 2]
     assert store.listed(SUPPLIER) == [1, 2]
@@ -164,7 +164,7 @@ def test_store(tmp_path):
           "department": "D", "account_id": "2", "account": "A", "percent": 100.0}],
     )  # fmt: skip
     assert store.unread([1, 2]) == [1]
-    store.add_document({"id": 3, "date": "2026-04-01"}, SUPPLIER)
+    store.add_document({"id": 3, "document_date": "2026-04-01"}, SUPPLIER)
     assert store.listed(SUPPLIER) == [3, 1, 2]
     assert store.counts() == {"suppliers": 1, "documents": 3, "read": 1, "lines": 1}
     assert store.all_lines()[0].supplier == history.supplier_key(SUPPLIER)

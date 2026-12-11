@@ -53,6 +53,14 @@ async def test_login_with_email_code(make_client, fake: FakeGoProfit):
     assert not client.pending_two_factor
 
 
+async def test_login_opens_the_start_page(make_client, fake: FakeGoProfit):
+    """Like the browser. Without it, the first request gets a wrong page."""
+    fake.two_factor = False
+    await make_client().start_login()
+    assert fake.requests[-1].method == "GET"
+    assert fake.requests[-1].url.path == HOME_PATH
+
+
 async def test_pending_code_is_used_again(make_client, fake: FakeGoProfit):
     client = make_client()
     await client.start_login()

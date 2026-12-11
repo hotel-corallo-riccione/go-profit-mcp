@@ -73,7 +73,7 @@ async def data_status(client: GoProfitClient, year: int, today: date) -> dict[st
         occupancy.rows,
         invoices_to_review=review.total,
         oldest_invoice=review.rows[0]["document_date"] if review.rows else None,
-        latest_cost_date=latest.rows[0]["date"] if latest.rows else None,
+        latest_cost_date=latest.rows[0]["document_date"] if latest.rows else None,
     )
 
 
@@ -162,7 +162,7 @@ def build_status(
 
 
 def _document(row: dict[str, Any]) -> dict[str, Any]:
-    keys = ("id", "date", "supplier", "document_number", "net_amount", "period")
+    keys = ("id", "document_date", "supplier", "document_number", "net_amount", "period")
     return {k: row.get(k) for k in keys if row.get(k) is not None}
 
 
@@ -231,7 +231,7 @@ def find_issues(
             )
         elif _is_long(row) and row.get("supplier"):
             long_by_supplier[row["supplier"]].append(row)
-        start, doc_month = row.get("period_start"), _month(row.get("date"))
+        start, doc_month = row.get("period_start"), _month(row.get("document_date"))
         if start and doc_month and _distance(start, doc_month) > FAR_PERIOD:
             add(
                 "period_far_from_date",

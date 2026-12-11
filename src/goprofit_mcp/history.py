@@ -131,7 +131,7 @@ class HistoryStore:
                 (
                     row["id"],
                     key,
-                    row.get("date"),
+                    row.get("document_date"),
                     row.get("document_number"),
                     row.get("period_start"),
                     row.get("period_months"),
@@ -177,7 +177,7 @@ class HistoryStore:
             (
                 row["id"],
                 supplier_key(supplier),
-                row.get("date"),
+                row.get("document_date"),
                 row.get("document_number"),
                 row.get("period_start"),
                 row.get("period_months"),

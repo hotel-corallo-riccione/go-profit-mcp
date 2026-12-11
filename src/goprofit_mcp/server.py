@@ -102,7 +102,15 @@ This server is unofficial. It reads the same pages as the web app.
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
-MAX_SUMMARY_ROWS = 5000
+MAX_SUMMARY_ROWS = 20000  # In one request (see DECISIONS D27).
+Top = Annotated[
+    int,
+    Field(
+        ge=1,
+        le=1000,
+        description="Number of biggest items in each list. The rest is one 'other' item.",
+    ),
+]
 MAX_REPORT_NODES = 400
 
 Limit = Annotated[int, Field(ge=1, le=tables.MAX_LIMIT, description="Rows per page (max 200).")]
@@ -174,6 +182,7 @@ class CostSummary(BaseModel):
     )
     by_cost_type: dict[str, dict[str, int | float]]
     top_suppliers: list[dict[str, Any]]
+    note: str | None = None
 
 
 class ReportOptionsResult(BaseModel):
@@ -343,8 +352,9 @@ def _list_result(page: tables.Page) -> ListResult:
     if page.has_more or page.offset:
         note = (
             f"Partial: rows {page.offset + 1}-{page.offset + len(page.rows)} of {page.total}. "
-            "Do not add up these rows as a total. Use summarize=True if the tool has it, "
-            "or get all pages with offset."
+            "Do not add up these rows as a total. Use summarize=True if the tool has it. "
+            "Pages are not reliable for totals: rows with the same sort value can be on "
+            "two pages or on none. Use filters to get all rows on one page."
         )
     return ListResult(
         total=page.total,
@@ -408,7 +418,7 @@ def _cost_query(
     }
 
 
-def summarize_costs(rows: list[dict[str, Any]]) -> CostSummary:
+def summarize_costs(rows: list[dict[str, Any]], top: int = 25) -> CostSummary:
     def add(bucket: dict[str, int | float], row: dict[str, Any]) -> None:
         bucket["documents"] = bucket.get("documents", 0) + 1
         bucket["net_amount"] = round(bucket.get("net_amount", 0.0) + (row["net_amount"] or 0), 2)
@@ -420,17 +430,31 @@ def summarize_costs(rows: list[dict[str, Any]]) -> CostSummary:
     types: dict[str, dict[str, int | float]] = defaultdict(dict)
     suppliers: dict[str, dict[str, int | float]] = defaultdict(dict)
     for row in rows:
-        add(months[(row["date"] or "unknown")[:7]], row)
+        add(months[(row["document_date"] or "unknown")[:7]], row)
         add(types[row["cost_type"] or "unknown"], row)
         add(suppliers[row["supplier"] or "unknown"], row)
-    top = sorted(suppliers.items(), key=lambda item: -abs(item[1]["net_amount"]))[:25]
+    ordered = sorted(suppliers.items(), key=lambda item: -abs(item[1]["net_amount"]))
+    top_suppliers = [{"supplier": name, **values} for name, values in ordered[:top]]
+    note = None
+    if len(ordered) > top:
+        other: dict[str, int | float] = {}
+        for _, values in ordered[top:]:
+            for key, value in values.items():
+                other[key] = round(other.get(key, 0) + value, 2)
+        rest = len(ordered) - top
+        top_suppliers.append({"supplier": f"other ({rest} suppliers)", **other})
+        note = (
+            f"top_suppliers shows the {top} biggest of {len(ordered)} suppliers, then one "
+            "'other' item. Use a bigger top for more."
+        )
     return CostSummary(
+        note=note,
         documents=len(rows),
         net_amount=round(sum(r["net_amount"] or 0 for r in rows), 2),
         total_amount=round(sum(r["total_amount"] or 0 for r in rows), 2),
         by_month=dict(sorted(months.items())),
         by_cost_type=dict(types),
-        top_suppliers=[{"supplier": name, **values} for name, values in top],
+        top_suppliers=top_suppliers,
     )
 
 
@@ -607,9 +631,10 @@ def create_server(
             bool,
             Field(
                 description="Return totals by month, department, account and supplier "
-                "(all matching lines, max 5000) instead of single lines."
+                "(all matching lines, max 20000) instead of single lines."
             ),
         ] = False,
+        top: Top = 25,
         sort: Literal["value", "date", "supplier"] = "value",
         limit: Limit = 50,
         offset: Offset = 0,
@@ -621,7 +646,10 @@ def create_server(
         department and account), where a supplier or a cost was booked, or how one
         document is split (supplier, document_number, and its period). Values are
         negative for costs, like in goprofit_report. Sort 'value' shows the biggest
-        costs first.
+        costs first. Manual documents have no document_number.
+
+        With summarize, the totals use all lines. The department, account and supplier
+        lists show the `top` biggest items, then one 'other' item.
         """
         context = app(ctx)
         with tool_errors():
@@ -640,7 +668,7 @@ def create_server(
                 page = await tables.fetch_all(
                     context.client, allocations.COST_LINES, max_rows=MAX_SUMMARY_ROWS, **query
                 )
-                return allocations.summarize(page.rows)
+                return allocations.summarize(page.rows, top=top)
             page = await tables.fetch(
                 context.client,
                 allocations.COST_LINES,
@@ -868,6 +896,7 @@ def create_server(
         """List cost documents (movimenti passivi): invoices, payslips, other costs.
 
         Amounts: net_amount = imponibile (without VAT), total_amount = with VAT.
+        Manual documents have no document_number.
         """
         query = _cost_query(
             search,
@@ -905,10 +934,12 @@ def create_server(
             date | None, Field(description="Cost allocation (competenza) date from.")
         ] = None,
         period_to: date | None = None,
+        top: Top = 25,
     ) -> CostSummary:
-        """Sum the cost documents that match: totals by month, cost type and supplier.
+        """Sum the cost documents that match: totals by month (document date), cost type
+        and supplier. top_suppliers shows the `top` biggest, then one 'other' item.
 
-        Gets all matching documents (max 5000), so it can take some seconds. For profit
+        Gets all matching documents (max 20000), so it can take some seconds. For profit
         and loss by department, use goprofit_report.
         """
         query = _cost_query(
@@ -924,7 +955,7 @@ def create_server(
             page = await tables.fetch_all(
                 app(ctx).client, tables.COSTS, max_rows=MAX_SUMMARY_ROWS, **query
             )
-        return summarize_costs(page.rows)
+        return summarize_costs(page.rows, top=top)
 
     @mcp.tool(title="GoProfit revenue entries", annotations=READ_ONLY)
     async def goprofit_list_revenue(
