@@ -168,13 +168,11 @@ little at each review. To fill it at one time (this can take some minutes), run
 `uv run goprofit-mcp history`.
 
 Some rules are exact, for example "the gas bill of meter ...123 goes to account Gas
-Sede 1". Put these in `~/.local/state/goprofit-mcp/rules.toml`. The tool then applies
-them by itself, and the assistant does not have to check these invoices. Ask the
+Sede 1". These go in the file `rules.toml` of the memory (see below). The tool then
+applies them by itself, and the assistant does not have to check these invoices. Ask the
 assistant to write the rule for you.
 
-Write your other rules in `~/.local/state/goprofit-mcp/rules.md`, for example "Fish from
-supplier X goes to the restaurant, account Pesce". The assistant reads this file before
-it starts. Every saved change is written to `~/.local/state/goprofit-mcp/audit.jsonl`.
+Every saved change is written to `~/.local/state/goprofit-mcp/audit.jsonl`.
 
 ## Enter salaries and other manual costs
 
@@ -184,6 +182,32 @@ department and the amount. It looks at the document of the month before and does
 same: same supplier, same text, same department and account, same split. It shows you
 the document first, and it tells you if the month already has a document. When you
 agree, it saves the document and shows it.
+
+## The assistant's memory
+
+The assistant keeps notes about your hotel and your way of working in the folder
+`~/.local/state/goprofit-mcp/memory/`. They are simple text files (Markdown) that you can
+read and change:
+
+- `INDEX.md`: the list of the files and when to read them. The assistant reads it first.
+- One file for each task, for example `invoices.md` or `payroll.md`.
+- `rules.toml`: the exact rules (see "Import invoices").
+
+When you give the assistant a new rule or correct it, it writes the rule in the file of
+the task. Then it does not ask again next time. The files stay on this computer: they
+contain names of your suppliers.
+
+Example of `INDEX.md`:
+
+```markdown
+| File | Read it for |
+| --- | --- |
+| `invoices.md` | All invoices: how to work, departments, suppliers. |
+| `payroll.md` | Monthly salaries. |
+| `rules.toml` | Exact rules. The server applies them itself. |
+
+New rule or correction: write it in the file of the task, one line, with the date.
+```
 
 ## Commands
 

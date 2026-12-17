@@ -1,7 +1,7 @@
 """Exact booking rules that the server applies by itself (`rules.toml`).
 
-Free text rules for the model stay in `rules.md`. This file is for rules that a program
-can check, for example: "Gas bills with POD/PDR ...123 go to Utenze / Gas Sede 1".
+Free text rules for the model stay in the Markdown memory files. This file is for rules
+that a program can check, for example: "Gas bills with POD/PDR ...123 go to Utenze / Gas Sede 1".
 
     [[rule]]
     name = "Gas Sede 1"

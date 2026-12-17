@@ -55,8 +55,8 @@ def server(make_client):
 
 @pytest.mark.anyio
 async def test_rule_sets_all_lines(server, fake, settings):
-    settings.state_dir.mkdir(parents=True, exist_ok=True)
-    (settings.state_dir / "rules.toml").write_text(RULES, "utf-8")
+    settings.memory_path.mkdir(parents=True, exist_ok=True)
+    (settings.memory_path / "rules.toml").write_text(RULES, "utf-8")
     pages = FakeInvoices(fake)
     async with Client(server) as client:
         review = await client.call_tool("goprofit_review_invoices", {})
@@ -73,7 +73,7 @@ async def test_rule_sets_all_lines(server, fake, settings):
                 "why": "Gas sede (PDR ...555)",
             }
         ]
-        known = await client.call_tool("goprofit_invoice_rules", {})
+        known = await client.call_tool("goprofit_memory", {})
         assert known.structured_content["exact_rules"][1]["supplier"] == "Altro"
         result = await client.call_tool(
             "goprofit_import_invoice",
@@ -93,8 +93,8 @@ async def test_rule_sets_all_lines(server, fake, settings):
 
 @pytest.mark.anyio
 async def test_two_rules_with_other_accounts_need_a_check(server, fake, settings):
-    settings.state_dir.mkdir(parents=True, exist_ok=True)
-    (settings.state_dir / "rules.toml").write_text(
+    settings.memory_path.mkdir(parents=True, exist_ok=True)
+    (settings.memory_path / "rules.toml").write_text(
         RULES.replace('supplier = "Altro"', 'supplier = "Fornitore"'), "utf-8"
     )
     FakeInvoices(fake)

@@ -42,9 +42,9 @@ class Settings(BaseSettings):
     base_url: str = "https://goprofit.cloud"
     state_dir: Path = STATE_DIR
     allow_write: bool = False
-    # Rules for the invoice import (departments and accounts), written by the user.
-    # Default: <state_dir>/rules.md. It can contain real supplier names: keep it out of git.
-    rules_file: Path | None = None
+    # The user's memory: Markdown notes (INDEX.md first) and the exact rules (rules.toml).
+    # Default: <state_dir>/memory. It has real supplier names: keep it out of git.
+    memory_dir: Path | None = None
     timeout: float = 30.0
     user_agent: str = DEFAULT_USER_AGENT
     # Do not ask GoProfit for a new email code before this many seconds.
@@ -60,19 +60,19 @@ class Settings(BaseSettings):
     def _strip_slash(cls, value: str) -> str:
         return value.rstrip("/")
 
-    @field_validator("state_dir", "rules_file")
+    @field_validator("state_dir", "memory_dir")
     @classmethod
     def _expand_user(cls, value: Path | None) -> Path | None:
         return value.expanduser() if value else None
 
     @property
-    def rules_path(self) -> Path:
-        return self.rules_file or self.state_dir / "rules.md"
+    def memory_path(self) -> Path:
+        return self.memory_dir or self.state_dir / "memory"
 
     @property
     def auto_rules_path(self) -> Path:
-        """Exact rules that the server applies (TOML), next to the rules file."""
-        return self.rules_path.with_suffix(".toml")
+        """Exact rules that the server applies (TOML), in the memory folder."""
+        return self.memory_path / "rules.toml"
 
     @property
     def history_path(self) -> Path:

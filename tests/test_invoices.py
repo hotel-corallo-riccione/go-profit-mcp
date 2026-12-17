@@ -210,7 +210,7 @@ def server_for(make_client):
 async def test_import_tool_only_with_writes_on(server_for):
     async with Client(server_for(tools_on=False, client_writes=False)) as client:
         names = {tool.name for tool in (await client.list_tools()).tools}
-    assert "goprofit_open_invoice" in names and "goprofit_invoice_rules" in names
+    assert "goprofit_open_invoice" in names and "goprofit_memory" in names
     assert "goprofit_import_invoice" not in names
 
     async with Client(server_for(tools_on=True, client_writes=True)) as client:
@@ -221,19 +221,34 @@ async def test_import_tool_only_with_writes_on(server_for):
 
 
 @pytest.mark.anyio
-async def test_invoice_rules(server_for, settings):
+async def test_memory(server_for, settings):
+    folder = settings.memory_path
     async with Client(server_for(tools_on=False, client_writes=False)) as client:
-        missing = (await client.call_tool("goprofit_invoice_rules", {})).structured_content
-        assert missing["exists"] is False and missing["path"].endswith("rules.md")
-        settings.state_dir.mkdir(parents=True, exist_ok=True)
-        (settings.state_dir / "rules.md").write_text("Pesce -> Ristorante", "utf-8")
-        found = (await client.call_tool("goprofit_invoice_rules", {})).structured_content
-    assert found == {
-        "path": missing["path"],
-        "exists": True,
-        "rules": "Pesce -> Ristorante",
-        "exact_rules": [],
-    }
+
+        async def read(**args):
+            return (await client.call_tool("goprofit_memory", args)).structured_content
+
+        missing = await read()
+        assert missing == {
+            "folder": str(folder),
+            "file": "INDEX.md",
+            "exists": False,
+            "text": None,
+            "files": [],
+            "exact_rules": [],
+        }
+        folder.mkdir(parents=True)
+        (folder / "INDEX.md").write_text("- invoices.md: fatture", "utf-8")
+        (folder / "invoices.md").write_text("Pesce -> Ristorante", "utf-8")
+        index = await read()
+        assert index["text"] == "- invoices.md: fatture"
+        assert index["files"] == ["INDEX.md", "invoices.md"]
+        note = await read(file="invoices")
+        assert (note["file"], note["text"]) == ("invoices.md", "Pesce -> Ristorante")
+        assert (await read(file="payroll.md"))["exists"] is False
+        for wrong in ("../session.json", "../x.md", "sub/a.md"):
+            result = await client.call_tool("goprofit_memory", {"file": wrong})
+            assert result.is_error, wrong
 
 
 @pytest.mark.anyio

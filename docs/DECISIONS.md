@@ -158,7 +158,7 @@ fixed and variable costs, so we keep the browser behaviour (user decision).
 The import tool does one invoice per call, and it needs `confirm=True` after a preview.
 The rules (which supplier or product goes to which department and account) are in a file
 of the user (`rules.md`, outside git: it has real supplier names). The model reads it with
-`goprofit_invoice_rules`.
+`goprofit_invoice_rules`. Changed by D30: memory folder, `goprofit_memory`.
 
 ## D24. Line history on this computer
 
@@ -186,7 +186,7 @@ Some bookings follow a fixed key in the e-invoice, for example the meter number
 (POD/PDR) of utility bills: one account per meter. The model does not need to think
 about them, and the history cannot learn them (all meters have the same line texts).
 `rules.toml` holds these rules; the server applies them in the review and the import.
-Free text rules stay in `rules.md` for the model. Checked on one year of utility
+Free text rules stay in the Markdown memory for the model (D30). Checked on one year of utility
 invoices before the first use.
 
 ## D27. Summaries get all rows in one request
@@ -217,6 +217,18 @@ Fixed parts and percent parts of the rest copy how the user splits payroll betwe
 departments in the browser (for example two fixed parts, and the rest 50/50 on two other
 departments). The preview shows the parts of the last document, so the model can copy
 them.
+
+## D30. Memory: Markdown files with an index
+
+The notes of the user (rules, procedures) were in one file, `rules.md`. With more tasks,
+the model reads all of it each time, and procedures were outside the server (payroll was
+in a private note of the repo). Now the memory is a folder of Markdown files with an
+index (`INDEX.md`). The model reads the index, then only the file of the task.
+
+Simple files, not a database or a write tool: the user reads and changes them, and the
+model edits them with its own file tools. The index tells the model how to add a rule.
+`goprofit_memory` reads one file by name, never a path out of the folder. `rules.toml`
+stays in the same folder, because the server applies it (D26).
 
 ## D12. Discovery opens read actions only
 

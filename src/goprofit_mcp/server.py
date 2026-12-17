@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -80,10 +81,14 @@ Glossary (Italian terms that users write):
 Amounts are in euro. In goprofit_report, revenue and profit are positive and costs are
 negative. In goprofit_kpis, costs are positive (as GoProfit shows them).
 
+Memory: goprofit_memory gives the user's notes (Markdown files with an index). Read the
+index before a task that changes data, then the file of the task. When the user gives a
+new rule or corrects you, update the file as the index tells.
+
 Invoices (e-invoices from the Cassetto Fiscale):
-1. goprofit_invoice_rules: the user's rules (exceptions, for example delivery places).
-   Read them one time. Exact rules (rules.toml, for example meter numbers) are applied
-   by the server: lines with source "rule" are correct, do not check them.
+1. goprofit_memory: the index, then the invoice notes (exceptions, for example delivery
+   places). Read them one time. Exact rules (rules.toml, for example meter numbers) are
+   applied by the server: lines with source "rule" are correct, do not check them.
 2. goprofit_review_invoices: all invoices to review in one call, with a proposal for each
    line (GoProfit AI, or similar past lines from the history) and the period. Do not
    search the history yourself: the proposals already use it.
@@ -94,9 +99,10 @@ Invoices (e-invoices from the Cassetto Fiscale):
    confirm=True after the user agrees. One invoice per call.
 
 Manual cost documents (for example monthly payroll, one per staff supplier and month):
-if writes are on, goprofit_add_manual_cost. Do the preview first and compare it with
-previous_document (same description style, departments and fixed parts). If
-already_entered is not empty, ask the user. Then confirm=True after the user agrees.
+read the procedure in goprofit_memory. If writes are on, goprofit_add_manual_cost. Do
+the preview first and compare it with previous_document (same description style,
+departments and fixed parts). If already_entered is not empty, ask the user. Then
+confirm=True after the user agrees.
 
 Login: GoProfit uses a code sent by email. If a tool says that a code is needed, ask
 the user for the code from the GoProfit email, then call goprofit_login_verify.
@@ -107,6 +113,9 @@ This server is unofficial. It reads the same pages as the web app.
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+LOCAL_READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+MEMORY_INDEX = "INDEX.md"
+MEMORY_FILE = re.compile(r"[\w.-]+\.md")  # One file in the memory folder, no path.
 MAX_SUMMARY_ROWS = 20000  # In one request (see DECISIONS D27).
 Top = Annotated[
     int,
@@ -283,14 +292,16 @@ class InvoiceReview(BaseModel):
     history: dict[str, Any] = Field(description="Line history: what was read now and in total.")
 
 
-class InvoiceRules(BaseModel):
-    path: str
+class Memory(BaseModel):
+    folder: str = Field(description="The memory folder. Edit its files with your file tools.")
+    file: str
     exists: bool
-    rules: str | None
+    text: str | None
+    files: list[str] = Field(description="All Markdown files of the memory folder.")
     exact_rules: list[dict[str, Any]] = Field(
         default_factory=list,
-        description="Rules of rules.toml. The server applies them in the review: do not "
-        "apply them again.",
+        description="Rules of rules.toml (only with INDEX.md). The server applies them in "
+        "the review: do not apply them again.",
     )
 
 
@@ -1137,24 +1148,45 @@ def create_server(
 
     # ------------------------------------------------------------ invoices
 
-    @mcp.tool(title="GoProfit invoice rules", annotations=READ_ONLY)
-    async def goprofit_invoice_rules(ctx: Context[AppContext]) -> InvoiceRules:
-        """The user's rules to choose departments and accounts for invoice lines.
+    @mcp.tool(title="GoProfit memory (the user's notes and rules)", annotations=LOCAL_READ)
+    async def goprofit_memory(
+        ctx: Context[AppContext],
+        file: Annotated[
+            str | None,
+            Field(description="A file of the index, for example 'invoices.md'. Empty: INDEX.md."),
+        ] = None,
+    ) -> Memory:
+        """The user's memory: Markdown notes about the hotel, procedures, suppliers, rules.
 
-        Read them one time before you process invoices. If there is no file, ask the user
-        how to book the lines.
+        Read INDEX.md (no file) before a task. It tells which file to read for the task and
+        how to update the notes. If the memory is empty, ask the user how to do the task.
         """
         settings = app(ctx).client.settings
-        path = settings.rules_path
-        with tool_errors():
-            exact = rules.describe(rules.load_rules(settings.auto_rules_path))
+        folder = settings.memory_path
+        name = (file or MEMORY_INDEX).strip()
+        if not name.endswith(".md"):
+            name += ".md"
+        if not MEMORY_FILE.fullmatch(name):
+            raise ToolError(f"'{file}' is not a file name of the memory folder.")
+        exact: list[dict[str, Any]] = []
+        if name == MEMORY_INDEX:
+            with tool_errors():
+                exact = rules.describe(rules.load_rules(settings.auto_rules_path))
         try:
-            text = path.read_text("utf-8")
+            files = sorted(path.name for path in folder.glob("*.md"))
+            text: str | None = (folder / name).read_text("utf-8")
         except FileNotFoundError:
-            return InvoiceRules(path=str(path), exists=False, rules=None, exact_rules=exact)
+            text = None
         except OSError as error:
-            raise ToolError(f"Cannot read the rules file {path}: {error}") from error
-        return InvoiceRules(path=str(path), exists=True, rules=text, exact_rules=exact)
+            raise ToolError(f"Cannot read the memory file {folder / name}: {error}") from error
+        return Memory(
+            folder=str(folder),
+            file=name,
+            exists=text is not None,
+            text=text,
+            files=files if folder.is_dir() else [],
+            exact_rules=exact,
+        )
 
     @mcp.tool(title="GoProfit review invoices", annotations=READ_ONLY)
     async def goprofit_review_invoices(

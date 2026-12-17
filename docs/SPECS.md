@@ -40,7 +40,7 @@ Phase 1: read-only tools. Phase 2: write tools, behind a guard.
 | `GOPROFIT_BASE_URL` | `https://goprofit.cloud` | App URL. |
 | `GOPROFIT_STATE_DIR` | `$XDG_STATE_HOME/goprofit-mcp` | Session file folder. |
 | `GOPROFIT_ALLOW_WRITE` | `false` | Allow requests marked `write=True`, and show the write tools. |
-| `GOPROFIT_RULES_FILE` | `<state dir>/rules.md` | The user's rules for the invoice import. |
+| `GOPROFIT_MEMORY_DIR` | `<state dir>/memory` | The user's memory: Markdown notes and `rules.toml`. |
 | `GOPROFIT_TIMEOUT` | `30` | HTTP timeout in seconds. |
 | `GOPROFIT_CODE_RESEND_AFTER` | `600` | Seconds before a new email code can be requested. |
 | `GOPROFIT_KEEPALIVE_INTERVAL` | `600` | Seconds between keepalive calls in `serve`. `0` = off. |
@@ -175,7 +175,7 @@ percent), `suppliers` (last listing time, document ids).
   `history_budget` (default 60), one entry per invoice. Status: `ready`, `check` (low
   confidence, `history_says` differs from GoProfit AI, uncertain period), `needs_choice`.
   Lines with the same department, account and source are grouped.
-- Exact rules: `<rules file>.toml` (default `<state dir>/rules.toml`). Each `[[rule]]`
+- Exact rules: `<memory dir>/rules.toml`. Each `[[rule]]`
   has `name`, `supplier` (part of the name), `text` (regex, no case, in the plain text of
   the e-invoice view), `department`, `account`. The review reads the e-invoice only for
   invoices of a supplier with a `text` rule. A matching rule sets all lines (source
@@ -306,7 +306,7 @@ check fails. It also checks the cost search (one month).
 | `goprofit_list_suppliers` | yes | Suppliers. |
 | `goprofit_list_payments` | yes | Payment due dates and payment method. Not the paid status. |
 | `goprofit_list_invoices_to_review` | yes | Cassetto Fiscale invoices to check. |
-| `goprofit_invoice_rules` | yes | The user's rules file for the invoice import. |
+| `goprofit_memory` | yes | The user's memory: `INDEX.md`, or one Markdown file of the memory folder. With the index: the exact rules. |
 | `goprofit_review_invoices` | yes | All invoices to review with proposals from GoProfit AI and the line history. |
 | `goprofit_open_invoice` | yes | One invoice: lines, GoProfit choices, missing data, e-invoice notes. |
 | `goprofit_import_invoice` | no | Only when writes are on. Preview, then import with `confirm=True`. |

@@ -46,7 +46,9 @@
     delivery notes, delivery address).
   - `goprofit_import_invoice`: imports the invoice with the classic GoProfit form. First
     a preview, then the import with `confirm=True`. Only when writes are on.
-  - `goprofit_invoice_rules`: your rules for departments and accounts (`rules.md`).
+  - `goprofit_memory`: the assistant's memory. Markdown files with an index
+    (`INDEX.md`) in `<state dir>/memory/`: one file for each task (for example invoices,
+    payroll). Setting `GOPROFIT_MEMORY_DIR`.
   - Audit log of the writes in `audit.jsonl`.
   - `goprofit_review_invoices`: all invoices to review in one call. Each line has a
     proposed department and account (from GoProfit AI or from similar past lines) with
@@ -54,7 +56,7 @@
   - Line history: the server keeps a copy of past invoice lines on this computer to
     find similar products. New command `history` fills it.
   - `goprofit_import_invoice` can use these proposals (`use_proposals`).
-  - Exact rules (`rules.toml`): for example the meter number of a utility bill gives the
+  - Exact rules (`memory/rules.toml`): for example the meter number of a utility bill gives the
     account. The server applies them by itself.
 - README: set up for pi, Claude Code and Claude Desktop.
 - Summaries get all rows in one request (max 20000) and stop with an error if rows are
