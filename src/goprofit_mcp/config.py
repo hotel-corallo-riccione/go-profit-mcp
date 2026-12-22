@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     code_resend_after: int = 600
     # GoProfit ends a session after 24 idle minutes. Reset the idle timer this often
     # while the server runs. 0 turns it off.
-    keepalive_interval: int = 600
+    keepalive_interval: int = 300
     # Requests sent to GoProfit at the same time.
     max_concurrency: int = 2
 

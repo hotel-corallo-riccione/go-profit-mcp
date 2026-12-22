@@ -49,15 +49,21 @@ async def _status() -> int:
     return 0
 
 
-async def _keepalive(interval: int) -> int:
-    """Run until stopped. Keeps the saved session alive. Never starts a login."""
+async def _keepalive(interval: int, retry: int = 60) -> int:
+    """Run until stopped. Keeps the saved session alive. Never starts a login.
+
+    After a network error it tries again every `retry` seconds, so a short outage
+    does not let the session (24 idle minutes) expire.
+    """
     async with _client() as client:
         alive: bool | None = None
         while True:
             try:
                 now_alive = await client.keep_alive()
-            except Exception as error:  # Network errors: try again at the next interval.
+            except Exception as error:  # Network errors: try again soon.
                 log.warning("Keepalive failed: %s", error)
+                await asyncio.sleep(min(retry, interval))
+                continue
             else:
                 if now_alive != alive:
                     log.info(
@@ -153,7 +159,10 @@ def main(argv: list[str] | None = None) -> None:
     keep = commands.add_parser(
         "keepalive", help="keep the saved session alive (runs until stopped)"
     )
-    keep.add_argument("--interval", type=int, default=600, help="seconds between calls")
+    keep.add_argument("--interval", type=int, default=300, help="seconds between calls")
+    keep.add_argument(
+        "--retry", type=int, default=60, help="seconds before a new try after a network error"
+    )
 
     commands.add_parser("selftest", help="check that the GoProfit pages still work (read only)")
 
@@ -203,7 +212,7 @@ def main(argv: list[str] | None = None) -> None:
         elif args.command == "logout":
             code = asyncio.run(_logout())
         elif args.command == "keepalive":
-            code = asyncio.run(_keepalive(args.interval))
+            code = asyncio.run(_keepalive(args.interval, args.retry))
         elif args.command == "selftest":
             code = asyncio.run(_selftest())
         elif args.command == "history":
