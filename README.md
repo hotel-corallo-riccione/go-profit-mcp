@@ -106,6 +106,19 @@ it with `which uv`):
 }
 ```
 
+### One server for several chats
+
+`serve` starts one process for each chat. On a shared machine, run one HTTP server instead
+and point every chat at it. All chats then share one process and one GoProfit session:
+
+```sh
+uv run --directory /path/to/goprofit-mcp goprofit-mcp serve --port 8802
+claude mcp add --scope user --transport http goprofit http://127.0.0.1:8802/mcp
+```
+
+The server listens on 127.0.0.1 only and has no login of its own: anyone who can run
+programs on the machine can use it, and with it the GoProfit login.
+
 ## The login code
 
 GoProfit ends a login after 24 minutes without use. A new login needs a new code from
